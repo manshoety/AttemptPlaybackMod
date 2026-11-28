@@ -1,3 +1,5 @@
+# v1.6.0-beta.7
+- leaving a level no longer saves current attempt (previous death is still saved)
 # v1.6.0-beta.6
 - playback toggle no longer saves current attempt (so you can correctly view the recent run and not the 1 second attempt after death)
 # v1.6.0-beta.5

@@ -737,7 +737,7 @@ void Ghosts::onQuit() {
         death_sound_preloaded = false;
         m_allowWaveHook = false;
 
-        finalizeCurrentAttempt_(false, false);
+        if (isPracticeMode()) finalizeCurrentAttempt_(false, false);
         m_current = Attempt{};
 
         if (m_checkpointMgr.getPath().activeSession()) {
