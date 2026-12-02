@@ -1,3 +1,6 @@
+# v1.6.0-beta.8
+FIXES:
+- normal playback forcing safe mode to remain enabled after stopping in some situations
 # v1.6.0-beta.7
 - leaving a level no longer saves current attempt (previous death is still saved)
 # v1.6.0-beta.6

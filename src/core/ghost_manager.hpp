@@ -1187,6 +1187,7 @@ private:
 
     bool botActive = false;
     bool m_runUsedBot = false;
+    std::optional<bool> m_savedTestMode;
     bool resetting = false;
     bool disablePlayerMove = false;
     bool m_didInitialWarp = false;

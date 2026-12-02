@@ -460,7 +460,7 @@ void Ghosts::initBotAfterReset_(bool naturalPracticeStart) {
     }
 
 bool Ghosts::finalizeCurrentAttempt_(bool completed, bool spawnNow, bool allowSingleFrame) {
-    if (!recording || recordingBlocked || botActive ||
+    if (!recording || recordingBlocked || botActive || m_runUsedBot ||
         block_attempt_push_on_recording_start || !m_current.recordedThisSession ||
         m_current.serial <= 0 || m_current.p1.empty()) return false;
     const bool practice = m_current.practiceAttempt || (m_pl && m_pl->m_isPracticeMode);
@@ -513,7 +513,12 @@ void Ghosts::onDeath() {
 void Ghosts::onReset() {
         m_justDied = false;
         m_playingEndAnimation = false;
-        if (!botActive) m_runUsedBot = false;
+
+        if (!botActive) {
+            if (m_runUsedBot) m_current = Attempt{};
+            m_runUsedBot = false;
+        }
+        applyBotSafety_(botActive);
 
         if (m_forceFreshRecordingAfterDelete) {
             m_forceFreshRecordingAfterDelete = false;
@@ -748,12 +753,14 @@ void Ghosts::onQuit() {
         const auto quitAfterSave = std::chrono::steady_clock::now();
         
         botActive = false;
+        applyBotSafety_(false);
+        m_savedTestMode.reset();
         m_runUsedBot = false;
+        safeMode_enabled = false;
         playback = false;
         recording = false;
         m_hasWavePointData = false;
         m_filterByStartPosition = false;
-        applyBotSafety_(false);
 
         m_playerPrevTeleportedP1 = false;
         m_playerPrevTeleportedP2 = false;

@@ -312,6 +312,7 @@ void Ghosts::onPracticeToggle(bool enabled) {
 
     forcePlayersVisible_();
     clearHeldInputs_();
+    if (m_runUsedBot && getPlayLayer()) restartLevel();
 }
 
 void Ghosts::afterPracticeToggle() {
@@ -766,6 +767,7 @@ bool Ghosts::installReplayStartPosForSelectedPracticeSession_() {
         m_replayStartSettings = settings;
         m_replayStartPosObject = startPos;
         m_currentReplayStartPos = startPoint;
+        if (!m_savedTestMode.has_value()) m_savedTestMode = m_pl->m_isTestMode;
         m_pl->setActiveStartPosObject(startPos);
 
         log::info(
@@ -851,11 +853,19 @@ bool Ghosts::rebuildPracticePreloadSerialSetForCurrentStart_() {
     }
 
 void Ghosts::applyBotSafety_(bool on) {
-        safeMode_enabled = on;
-        noclip_enabled = on;
-        if (on) {
-            m_runUsedBot = true;
-            if (m_pl) m_pl->m_isTestMode = true;
+    noclip_enabled = on;
+    if (on) {
+        m_runUsedBot = true;
+        if (m_pl && !m_savedTestMode.has_value()) {
+            m_savedTestMode = m_pl->m_isTestMode;
         }
     }
 
+    safeMode_enabled = on || (m_pl && m_runUsedBot);
+    if (m_pl && safeMode_enabled) {
+        m_pl->m_isTestMode = true;
+    } else if (m_savedTestMode.has_value()) {
+        if (m_pl) m_pl->m_isTestMode = *m_savedTestMode;
+        m_savedTestMode.reset();
+    }
+}

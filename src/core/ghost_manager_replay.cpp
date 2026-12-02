@@ -598,8 +598,10 @@ bool Ghosts::replayBestSetOwner() {
 
 void Ghosts::stopReplay() {
         clearDeathMarkers_();
+        m_filterByStartPosition = false;
         if (!botActive) {
             clearReplayStartPosOverride_();
+            applyBotSafety_(false);
             m_checkpointMgr.clearReplayOverrideSegments();
             m_practiceReplayRouteStartSessionId = 0;
             clearPracticeReplaySessionSelection();
@@ -608,8 +610,6 @@ void Ghosts::stopReplay() {
         }
         //log::info("[Bot] stopReplay()");
         botActive = false;
-        m_filterByStartPosition = false;
-        applyBotSafety_(false);
         tagCompositeOwnersHidden_(false);
         m_activeOwnerSerial = -1;
         clearHeldInputs_();
@@ -628,6 +628,7 @@ void Ghosts::stopReplay() {
         resetPlayerMirrorVisualOffsets_();
         resetMirrorVisualState_();
         clearReplayStartPosOverride_();
+        applyBotSafety_(false);
         m_checkpointMgr.clearReplayOverrideSegments();
         m_practiceReplayRouteStartSessionId = 0;
         clearPracticeReplaySessionSelection();
