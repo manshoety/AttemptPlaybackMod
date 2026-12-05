@@ -96,6 +96,10 @@ void AttemptManagerPopup::buildPracticeSessions_() {
             auto it = bySerial.find(serial);
             if (it != bySerial.end()) {
                 auto const& a = *it->second;
+                if (replay.contains(serial)) {
+                    if (a.noclipStatus == NoclipStatus::Detected) ++group.replayPathNoclip;
+                    if (a.noclipStatus == NoclipStatus::Unknown) ++group.replayPathUnknown;
+                }
 
                 group.bestEndPercent = std::max(group.bestEndPercent, a.endPercent);
                 group.endPercent = std::max(group.endPercent, a.endPercent);
@@ -104,6 +108,8 @@ void AttemptManagerPopup::buildPracticeSessions_() {
                     group.startPercent = a.startPercent;
                     haveStartPercent = true;
                 }
+            } else if (replay.contains(serial)) {
+                ++group.replayPathUnknown;
             }
 
             if (replay.count(serial) == 0) {
@@ -143,9 +149,43 @@ void AttemptManagerPopup::buildPracticeSessions_() {
     }
 }
 
+bool AttemptManagerPopup::matchesNoclipFilter_(NoclipStatus status) const {
+    switch (m_noclipFilter) {
+        case NoclipFilter::OnlyNoclip: return status == NoclipStatus::Detected;
+        case NoclipFilter::NonNoclip: return status == NoclipStatus::NotDetected;
+        case NoclipFilter::Unknown: return status == NoclipStatus::Unknown;
+        default: return true;
+    }
+}
+
+const char* AttemptManagerPopup::noclipFilterText_() const {
+    switch (m_noclipFilter) {
+        case NoclipFilter::OnlyNoclip: return "Noclip only";
+        case NoclipFilter::NonNoclip: return "Non-noclip";
+        case NoclipFilter::Unknown: return "Unknown";
+        default: return "All statuses";
+    }
+}
+
 void AttemptManagerPopup::applyCurrentFilter_() {
     if (m_tab == Tab::Practice) applyPracticeSessionFilter_();
     else applyNormalRunFilter_();
+
+    std::erase_if(m_visibleAttempts, [this](auto const& a) {
+        return !matchesNoclipFilter_(a.noclipStatus);
+    });
+
+    if (!m_selectedSerials.empty()) {
+        std::unordered_set<int> visible;
+        visible.reserve(m_visibleAttempts.size());
+
+        for (auto const& a : m_visibleAttempts) visible.insert(a.serial);
+        std::erase_if(m_selectedSerials, [&visible](int serial) {
+            return !visible.contains(serial);
+        });
+    }
+
+    if (!findAttempt_(m_selectedSerial)) m_selectedSerial = -1;
 }
 
 void AttemptManagerPopup::applyNormalRunFilter_() {

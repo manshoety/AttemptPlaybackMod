@@ -65,18 +65,49 @@ static inline bool readPod_(const uint8_t*& cur, const uint8_t* end, T& out) {
     return true;
 }
 
+// Bits 0-2 are original flags
+// bit 4 is cheat-metadata presence
+static constexpr uint8_t kNoclip = 1u << 3;
+static constexpr uint8_t kCheatMetaKnown = 1u << 4;
+static constexpr uint8_t kSpeedhack = 1u << 5;
+
+static uint8_t noclipFlags_(NoclipStatus status) {
+    if (status == NoclipStatus::Unknown) return 0;
+    return kCheatMetaKnown | (status == NoclipStatus::Detected ? kNoclip : 0);
+}
+
+static NoclipStatus noclipStatus_(uint8_t flags) {
+    if (!(flags & kCheatMetaKnown)) return NoclipStatus::Unknown;
+    return flags & kNoclip ? NoclipStatus::Detected : NoclipStatus::NotDetected;
+}
+
+static uint8_t cheatFlags_(NoclipStatus status, bool speedhackDetected) {
+    const uint8_t flags = noclipFlags_(status);
+    return flags | ((flags & kCheatMetaKnown) && speedhackDetected ? kSpeedhack : 0);
+}
+
+static bool speedhackDetected_(uint8_t flags) {
+    return (flags & kCheatMetaKnown) && (flags & kSpeedhack);
+}
+
+static bool validAttemptFlags_(uint8_t flags) {
+    return !(flags & ~63u) && (!(flags & (kNoclip | kSpeedhack)) || (flags & kCheatMetaKnown));
+}
+
 static inline uint8_t attemptFlagsFromAttempt_(Attempt const& a) {
     uint8_t flags = 0;
     if (a.practiceAttempt) flags |= 1u;
     if (a.completed)       flags |= (1u << 1);
     if (a.hadDual)         flags |= (1u << 2);
-    return flags;
+    return flags | cheatFlags_(a.noclipStatus, a.speedhackDetected);
 }
 
 static inline void applyAttemptFlags_(uint8_t flags, Attempt& a) {
     a.practiceAttempt = (flags & 1u) != 0;
     a.completed = (flags & (1u << 1)) != 0;
     a.hadDual = (flags & (1u << 2)) != 0;
+    a.noclipStatus = noclipStatus_(flags);
+    a.speedhackDetected = speedhackDetected_(flags);
 }
 
 static inline int32_t quantPos_(float v) {
@@ -195,7 +226,7 @@ static bool validMode_(uint8_t mode) {
 }
 
 static bool validMetadata_(APXMetaCompactPrefix_ const& p, double base) {
-    return p.serial < uint32_t(INT_MAX) && (p.flags & ~7u) == 0 &&
+    return p.serial < uint32_t(INT_MAX) && validAttemptFlags_(p.flags) &&
         std::isfinite(p.startPercent) && std::isfinite(p.endPercent) &&
         std::isfinite(p.startX) && std::isfinite(p.startY) && std::isfinite(base);
 }
@@ -295,6 +326,8 @@ static bool readCompactRecord_(apxio::Reader& source, uint32_t size,
     entry.practiceAttempt = (prefix.flags & 1) != 0;
     entry.completed = (prefix.flags & 2) != 0;
     entry.hadDual = (prefix.flags & 4) != 0;
+    entry.noclipStatus = noclipStatus_(prefix.flags);
+    entry.speedhackDetected = speedhackDetected_(prefix.flags);
     entry.baseTimeOffset = tail.baseTimeOffset;
     entry.seed = tail.seed;
     entry.p1Count = prefix.p1Count;
@@ -806,7 +839,7 @@ static bool readLegacyAttempt_(apxio::Reader& in, uint32_t size, Attempt& attemp
     attempt.startY = meta.startY;
     attempt.baseTimeOffset = meta.baseTimeOffset;
     attempt.seed = meta.seed;
-    applyAttemptFlags_(meta.flags, attempt);
+    applyAttemptFlags_(meta.flags & 7u, attempt); // ATTZ predates noclip metadata
 
     auto readFrames = [&](std::vector<Frame>& frames, uint32_t n) {
         frames.reserve(n);
@@ -1065,7 +1098,7 @@ static bool serializeAPXCatalogIndex_(APXCatalogScanResult const& scan, std::vec
     if (scan.attempts.size() > apxio::kMaxCatalogEntries) return false;
 
     payload.clear();
-    const uint32_t version = 1;
+    const uint32_t version = 2;
     const uint32_t count = static_cast<uint32_t>(scan.attempts.size());
     appendPod_(payload, version);
     appendPod_(payload, count);
@@ -1074,7 +1107,7 @@ static bool serializeAPXCatalogIndex_(APXCatalogScanResult const& scan, std::vec
     for (auto const& a : scan.attempts) {
         const int32_t serial = a.serial;
         const uint8_t flags = (a.practiceAttempt ? 1 : 0) |
-            (a.completed ? 2 : 0) | (a.hadDual ? 4 : 0);
+            (a.completed ? 2 : 0) | (a.hadDual ? 4 : 0) | cheatFlags_(a.noclipStatus, a.speedhackDetected);
         const uint64_t seed = static_cast<uint64_t>(a.seed);
         appendPod_(payload, serial);
         appendPod_(payload, a.startPercent);
@@ -1107,7 +1140,7 @@ static bool deserializeAPXCatalogIndex_(
     const uint8_t* end = cur + payload.size();
 
     uint32_t version = 0, count = 0, maxSerial = 0;
-    if (!readPod_(cur, end, version) || version != 1 ||
+    if (!readPod_(cur, end, version) || version != 2 ||
         !readPod_(cur, end, count) || count > apxio::kMaxCatalogEntries ||
         !readPod_(cur, end, maxSerial) || count > payload.size() / 64) return false;
 
@@ -1121,7 +1154,7 @@ static bool deserializeAPXCatalogIndex_(
         if (!readPod_(cur, end, serial) ||
             !readPod_(cur, end, a.startPercent) ||
             !readPod_(cur, end, a.endPercent) ||
-            !readPod_(cur, end, flags) || (flags & ~7u) ||
+            !readPod_(cur, end, flags) || !validAttemptFlags_(flags) ||
             !readPod_(cur, end, a.startX) ||
             !readPod_(cur, end, a.startY) ||
             !readPod_(cur, end, a.endX) ||
@@ -1137,6 +1170,8 @@ static bool deserializeAPXCatalogIndex_(
         a.practiceAttempt = (flags & 1u) != 0;
         a.completed = (flags & 2u) != 0;
         a.hadDual = (flags & 4u) != 0;
+        a.noclipStatus = noclipStatus_(flags);
+        a.speedhackDetected = speedhackDetected_(flags);
         a.seed = seed;
         if (a.serial < 0 || a.serial >= INT_MAX || maxSerial >= static_cast<uint32_t>(INT_MAX) ||
             a.chunkSize > kAPXMaxChunkSize_ ||

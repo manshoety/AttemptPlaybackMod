@@ -1360,6 +1360,7 @@ Attempt* Ghosts::ensurePracticeReplayOwnerLoaded_(
 
         Attempt* owner = ensureAttemptLoadedBySerialAndPractice_(serial, true, false);
 
+        if (owner && !allowsNoclipStatus(owner->noclipStatus)) return nullptr;
         if (!owner) {
             log::warn(
                 "[Bot] practice replay missing owner serial={} reason={}",

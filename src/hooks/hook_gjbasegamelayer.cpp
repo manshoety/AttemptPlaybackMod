@@ -15,6 +15,7 @@ class $modify(GJBaseGameLayerHook, GJBaseGameLayer) {
     }
     void update(float p0) {
         // log::info("[GJBaseGameLayer] update {}", p0);
+        Ghosts::I().sampleRecordingSpeed(this);
         GJBaseGameLayer::update(p0);
         Ghosts::I().setdisablePlayerMove(false);
         // log::info("[postUpdate]");

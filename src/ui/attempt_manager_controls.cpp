@@ -117,7 +117,7 @@ void AttemptManagerPopup::refreshPagingButtons_() {
         canUse
     );
     if (m_deleteSelectedBtn) m_deleteSelectedBtn->setEnabled(canUse && attemptsView && !m_selectedSerials.empty());
-    if (m_selectRunBtn) m_selectRunBtn->setEnabled(canUse && isPracticeAttemptsView_() && !m_visibleAttempts.empty());
+    if (m_selectRunBtn) m_selectRunBtn->setEnabled(canUse && attemptsView && !m_visibleAttempts.empty());
     if (m_refreshBtn) {
         m_refreshBtn->setEnabled(canUse);
     }

@@ -125,6 +125,18 @@ void AttemptManagerPopup::rebuildManagePage_() {
     m_sortMenu->addChild(m_refreshBtn);
     m_sortMenu->addChild(m_infoBtn);
 
+    if (isNormalAttemptsView_() || isPracticeAttemptsView_()) {
+        m_sortMenu->addChild(makeSmallTextButton_(this,
+            menu_selector(AttemptManagerPopup::onCycleNoclipFilter), noclipFilterText_(),
+            "GJ_button_02.png", 8.f, 90.f, 90.f, 20.f, "noclip-filter"_spr));
+    }
+    if (isNormalAttemptsView_()) {
+        m_selectRunBtn = makeSmallTextButton_(this,
+            menu_selector(AttemptManagerPopup::onSelectAllInRun), "Select All",
+            "GJ_button_01.png", 93.f, 90.f, 70.f, 20.f, "select-all"_spr);
+        m_sortMenu->addChild(m_selectRunBtn);
+    }
+
     refreshSortButtons_();
 
     m_actionMenu = CCMenu::create();
@@ -166,6 +178,7 @@ void AttemptManagerPopup::rebuildManagePage_() {
         makeLabel_("Start %", -246.f, y, 0.23f, layer, {210, 215, 255}, {0.f, 0.5f});
         makeLabel_("End %", -155.f, y, 0.23f, layer, {210, 215, 255}, {0.f, 0.5f});
         makeLabel_("Duration", -55.f, y, 0.23f, layer, {210, 215, 255}, {0.f, 0.5f});
+        makeLabel_("Noclip", kRowsViewX - kRowsViewW * 0.5f + 326.f, y, 0.23f, layer, {210, 215, 255});
         makeLabel_("Del", 110.f, y, 0.24f, layer, {210, 215, 255}, {0.5f, 0.5f});
     }
 
@@ -298,6 +311,7 @@ void AttemptManagerPopup::setRowSlotVisible_(RowSlot& slot, bool visible) {
     if (slot.startLabel) slot.startLabel->setVisible(visible);
     if (slot.endLabel) slot.endLabel->setVisible(visible);
     if (slot.durationLabel) slot.durationLabel->setVisible(visible);
+    if (slot.noclipLabel) slot.noclipLabel->setVisible(visible);
 
     if (slot.checkbox) {
         if (visible) {
@@ -354,6 +368,7 @@ void AttemptManagerPopup::buildRowSlots_() {
         slot.startLabel = makeLabel_("", kRowsStartPercentX, 0.f, kRowsLabelScale, m_rowsLayer, {235, 238, 255}, {0.f, 0.5f});
         slot.endLabel = makeLabel_("", kRowsEndPercentX, 0.f, kRowsLabelScale, m_rowsLayer, {235, 238, 255}, {0.f, 0.5f});
         slot.durationLabel = makeLabel_("", kRowsDurationX, 0.f, kRowsLabelScale, m_rowsLayer, {235, 238, 255}, {0.f, 0.5f});
+        slot.noclipLabel = makeLabel_("", 326.f, 0.f, 0.19f, m_rowsLayer, {255, 190, 100});
 
         slot.trash = makeTrashButton_(this, menu_selector(AttemptManagerPopup::onDeleteAttempt), -1, kRowsDeleteX, 0.f, "delete-attempt"_spr);
         slot.trash->setScale(0.78f);
@@ -391,6 +406,16 @@ void AttemptManagerPopup::updateAttemptRowSlot_(RowSlot& slot, APXAttemptDiskInf
 
     setRowSlotVisible_(slot, true);
 
+    slot.startLabel->setColor({235, 238, 255});
+    slot.endLabel->setColor({235, 238, 255});
+    slot.durationLabel->setColor({235, 238, 255});
+    slot.noclipLabel->setPosition({326.f, y});
+    slot.noclipLabel->setString(a.noclipStatus == NoclipStatus::Detected ? "Yes" :
+        a.noclipStatus == NoclipStatus::NotDetected ? "No" : "Unknown");
+    slot.noclipLabel->setColor(a.noclipStatus == NoclipStatus::Detected ? ccColor3B{255, 190, 100} :
+        a.noclipStatus == NoclipStatus::NotDetected ? ccColor3B{235, 238, 255} : ccColor3B{170, 175, 190});
+    slot.noclipLabel->setVisible(true);
+
     slot.info->setVisible(false);
     slot.info->setEnabled(false);
     slot.info->setTag(-1);
@@ -420,7 +445,13 @@ void AttemptManagerPopup::updateBlockedPracticeRowSlot_(RowSlot& slot, PracticeS
 
     slot.durationLabel->setVisible(true);
     slot.durationLabel->setPosition({ kRowsDurationX - 10.f, y });
-    safeSetString_(slot.durationLabel, "full session only");
+    safeSetString_(slot.durationLabel, session.replayPathNoclip ? "Noclip path" : "full session only");
+    slot.noclipLabel->setPosition({326.f, y});
+    slot.noclipLabel->setString(session.replayPathNoclip ? "Yes" :
+        session.replayPathUnknown ? "Unknown" : "No");
+    slot.noclipLabel->setColor(session.replayPathNoclip ? ccColor3B{255, 190, 100} :
+        session.replayPathUnknown ? ccColor3B{170, 175, 190} : ccColor3B{235, 238, 255});
+    slot.noclipLabel->setVisible(true);
     slot.durationLabel->setColor({255, 185, 185});
 
     showMenuItem_(slot.info, kRowsDeleteX, y, session.sessionId);
@@ -730,7 +761,8 @@ void AttemptManagerPopup::rebuildDetails_() {
             makeLabel_("Trash deletes the full session.", kRightPanelX, 4.f, 0.23f, m_detailsLayer, {255, 185, 185});
         }
         else {
-            m_actionMenu->addChild(makeSmallTextButton_(this, menu_selector(AttemptManagerPopup::onSelectAllInRun), "Select Deletable", "GJ_button_01.png", kRightPanelX, 33.f, 116.f, 24.f, "select-deletable"_spr));
+            m_selectRunBtn = makeSmallTextButton_(this, menu_selector(AttemptManagerPopup::onSelectAllInRun), "Select Deletable", "GJ_button_01.png", kRightPanelX, 33.f, 116.f, 24.f, "select-deletable"_spr);
+            m_actionMenu->addChild(m_selectRunBtn);
             auto* deleteSessionBtn = makeSmallTextButton_(this, menu_selector(AttemptManagerPopup::onDeletePracticeSession), "Delete Session", "GJ_button_05.png", kRightPanelX, 0.f, 112.f, 23.f, "delete-session"_spr);
             deleteSessionBtn->setTag(m_selectedPracticeSessionId);
             if (Ghosts::I().isPracticeSessionBeingRecorded(m_selectedPracticeSessionId)) {
@@ -744,9 +776,9 @@ void AttemptManagerPopup::rebuildDetails_() {
 
     makePanel_(kRightPanelX, 20.f, kRightPanelW - 20.f, 100.f, m_detailsLayer, 62);
 
-    makeLabel_("Delete By Percent", kRightPanelX, 58.f, 0.32f, m_detailsLayer, {255, 220, 80});
+    makeLabel_("Delete By End %", kRightPanelX, 58.f, 0.32f, m_detailsLayer, {255, 220, 80});
 
-    m_percentFromInput = TextInput::create(90.f, "start%", "bigFont.fnt");
+    m_percentFromInput = TextInput::create(90.f, "min%", "bigFont.fnt");
     m_percentFromInput->setFilter("0123456789.");
     m_percentFromInput->setMaxCharCount(6);
     m_percentFromInput->setPosition({204.f, 22.f});
@@ -758,7 +790,7 @@ void AttemptManagerPopup::rebuildDetails_() {
 
     makeLabel_("-", kRightPanelX, 22.f, 0.40f, m_detailsLayer, {235, 238, 255});
 
-    m_percentToInput = TextInput::create(90.f, "end%", "bigFont.fnt");
+    m_percentToInput = TextInput::create(90.f, "max%", "bigFont.fnt");
     m_percentToInput->setFilter("0123456789.");
     m_percentToInput->setMaxCharCount(6);
     m_percentToInput->setPosition({284.f, 22.f});

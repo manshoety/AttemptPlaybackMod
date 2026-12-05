@@ -38,6 +38,7 @@
 #include "../core/checkpoint_manager.hpp"
 #include "../core/player_object_pool.hpp"
 #include "../core/preload_memory_estimator.hpp"
+#include "../core/recording_speed_detector.hpp"
 // #include "../core/seed_utils.hpp"
 
 // If I make platformer mode officially supported I need to fix matchesStartPositionFilter_ and make checkpoints in normal mode work (probably use the practice mode thing for all sessions in platformer regardless of practice mode)
@@ -210,6 +211,20 @@ public:
     void beginPlayerDestroyedCheck() {
         if (shouldIgnoreNoclipDetection_()) return;
         setFalseIfPlayerWasDestroyedCheck = true;
+        // Track only recording that received this check
+        m_recordedNoclipCheckSerial = -1;
+        if (!resetting && recording && !recordingBlocked && !botActive &&
+            m_current.recordedThisSession && m_current.serial > 0) {
+            m_recordedNoclipCheckSerial = m_current.serial;
+        }
+    }
+    void finishRecordedNoclipCheck_(bool playerDied) {
+        if (m_recordedNoclipCheckSerial > 0 &&
+            m_recordedNoclipCheckSerial == m_current.serial &&
+            !playerDied && !resetting && !shouldIgnoreNoclipDetection_()) {
+            m_current.noclipStatus = NoclipStatus::Detected;
+        }
+        m_recordedNoclipCheckSerial = -1;
     }
     void endPlayerDestroyedCheck(bool playerDied);
     bool didAttemptUseNoclip() {
@@ -219,10 +234,12 @@ public:
     void resetNoclipDetectedFlag() { 
         isNoclipDetected = false;
         setFalseIfPlayerWasDestroyedCheck = false;
+        m_recordedNoclipCheckSerial = -1;
     }
     void updateCurrentAttemptNoclipState() {
         if (shouldIgnoreNoclipDetection_()) return;
         if (!m_currentDidNoclip) m_currentDidNoclip = didAttemptUseNoclip();
+        if (m_recordedNoclipCheckSerial > 0 && m_pl) finishRecordedNoclipCheck_(m_pl->m_playerDied);
     }
     void armFreshRecordingAfterDeleteRestart_();
 
@@ -765,7 +782,7 @@ public:
 
     void cancelPreloadAttempts(bool ignoreStopPlayback);
 
-    bool hasAnyReplayDataForCurrentLevel(ReplayKind kind);
+    bool hasAnyReplayDataForCurrentLevel(ReplayKind kind, bool ignoreNoclipFilter = false);
 
     int getTotalAttemptsCount();
 
@@ -915,6 +932,7 @@ public:
     void setRecordInPractice(bool v);
 
     void setAccurateHighTPSReplay(bool v) { m_accurateHighTPSReplay = v; }
+    void flushDueAutosave();
     void setAutosaveEnabled(bool v) { m_autosaveEnabled = v; m_autosaveAccum = 0.f; }
     void setAutosaveMinutes(int v) { m_autosaveMinutes = std::clamp(v, 1, 120); m_autosaveAccum = 0.f; }
     bool resizeRealPlayerObjects(int count) {
@@ -926,6 +944,13 @@ public:
     void setRecordingEnabled(bool on) { if (on != recording) toggleRecording(); }
     void setRecordingBlocked(bool on);
     bool isRecordingBlocked() const { return recordingBlocked; }
+    bool includeNoclip() const { return m_includeNoclip; }
+    void setIncludeNoclip(bool on, bool configuringBestPreload = false);
+    bool allowsNoclipStatus(NoclipStatus status) const {
+        return m_includeNoclip || status != NoclipStatus::Detected;
+    }
+    bool practiceSessionAllowsPlayback(PracticeSession const& session) const;
+    bool practiceSessionAllowsPlayback(PracticeSession const& session, bool includeNoclip) const;
     bool isRecordingBlockedOnNoclip() const { return m_recordingBlockedOnNoclip; }
     void setRecordingBlockedOnNoclip(bool on) { m_recordingBlockedOnNoclip = on; }
     bool isInterpolationEnabled() const { return m_useInterpolation; }
@@ -992,6 +1017,8 @@ public:
 
     void toggleRecording();
     bool isRecording() const { return recording; }
+    void sampleRecordingSpeed(GJBaseGameLayer* layer);
+    void resetRecordingSpeedTiming() { m_recordingSpeed.reset(); }
     bool getShowWhilePlaying() const { return showWhilePlaying; }
 
     bool isPlaybackEnabled() const { return playback; }
@@ -1050,7 +1077,10 @@ public:
     bool didUseBotThisAttempt() const { return m_runUsedBot; }
     bool isReplaying() const { return playback; }
     bool isResetting() const { return resetting; }
-    void setResetting(bool on) { resetting = on; }
+    void setResetting(bool on) { 
+        resetting = on;
+        if (on) resetRecordingSpeedTiming();
+    }
     bool isdisablePlayerMove() const { return disablePlayerMove && m_setRealPlayerPosition && !m_freezePlayerXAtEnd; }
     void setdisablePlayerMove(bool on) { disablePlayerMove = on; }
     void setAllowWavePointAdding(bool on ) { m_allowWavePointAdding = on; }
@@ -1101,7 +1131,7 @@ public:
 
     void recordUpdate(bool isPlayer1, bool isPostWavePointUpdate=false);
 
-    bool removeReverseOrDuplicateFrames(std::vector<Frame>& frames, double t);
+    bool removeReverseOrDuplicateFrames(std::vector<Frame>& frames, uint32_t tick);
 
     void insertWaveStateIntoLastFrame(bool isPlayer1);
     
@@ -1184,6 +1214,8 @@ private:
     std::vector<Attempt> attempts;
     Attempt m_current;
     bool m_currentDidNoclip = false;
+    int m_recordedNoclipCheckSerial = -1;
+    attemptplayback::RecordingSpeedDetector m_recordingSpeed;
 
     bool botActive = false;
     bool m_runUsedBot = false;
@@ -1223,6 +1255,7 @@ private:
     bool recording = true;
     bool recordingBlocked = false;
     bool m_recordingBlockedOnNoclip = false;
+    bool m_includeNoclip = false;
     bool playback = false;
     bool m_playbackArmed = false;
     bool block_attempt_push_on_recording_start = false;

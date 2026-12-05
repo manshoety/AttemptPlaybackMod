@@ -6,7 +6,7 @@
 #include <system_error>
 
 namespace {
-    constexpr uint32_t kCacheVersion = 4;
+    constexpr uint32_t kCacheVersion = 5;
     constexpr uint32_t kMaxPayload = apxio::kMaxCatalogPayload;
     constexpr size_t kSampleBytes = 4096;
     constexpr uint64_t kHashOffset = 14695981039346656037ull;

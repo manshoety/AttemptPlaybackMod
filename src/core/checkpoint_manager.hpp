@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <functional>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -72,7 +73,9 @@ public:
     }
 
     // Filter by start position, rank by time
-    int pickBestSessionIdForStartX_RankByTime(float curX, float xTol) const {
+    using SessionFilter = std::function<bool(PracticeSession const&)>;
+
+    int pickBestSessionIdForStartX_RankByTime(float curX, float xTol, SessionFilter const& eligible = {}) const {
         int bestId = -1;
         double bestEndT = -1.0;
 
@@ -81,7 +84,7 @@ public:
         // Walk newest -> oldest so ties prefer the most recent session
         for (size_t i = m_path.sessions.size(); i-- > 0;) {
             auto const& s = m_path.sessions[i];
-            if (s.segments.empty()) continue;
+            if (s.segments.empty() || (eligible && !eligible(s))) continue;
 
             const float sx = sessionStartX_(s);
             // log::info("session {} start x: {}", i, sx);
@@ -102,8 +105,8 @@ public:
         return bestId;
     }
 
-    int selectBestSessionForStartX_RankByTime(float curX, float xTol) {
-        const int best = pickBestSessionIdForStartX_RankByTime(curX, xTol);
+    int selectBestSessionForStartX_RankByTime(float curX, float xTol, SessionFilter const& eligible = {}) {
+        const int best = pickBestSessionIdForStartX_RankByTime(curX, xTol, eligible);
         currentFurthestSegment = PracticeSegment{};
 
         if (best > 0) {
@@ -137,14 +140,14 @@ public:
 
 
 
-    std::vector<int> getPracticeSerialsMatchingStartX_AllSessions(float targetX, int xTol) const {
+    std::vector<int> getPracticeSerialsMatchingStartX_AllSessions(float targetX, int xTol, SessionFilter const& eligible = {}) const {
         if (!std::isfinite(targetX)) return {};
 
         std::vector<PracticeSession const*> matches;
         matches.reserve(m_path.sessions.size());
 
         for (auto const& s : m_path.sessions) {
-            if (s.segments.empty()) continue;
+            if (s.segments.empty() || (eligible && !eligible(s))) continue;
 
             const float sx = sessionStartX_(s);
             if (!std::isfinite(sx)) continue;

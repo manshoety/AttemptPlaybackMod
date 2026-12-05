@@ -210,6 +210,7 @@ void Ghosts::attach(PlayLayer* pl) {
         m_useCustomExplodeSounds = mod->getSavedValue<bool>("custom-ghosts-explode-sfx");
         recordingBlocked = mod->getSavedValue<bool>("recording-blocked");
         m_recordingBlockedOnNoclip = mod->getSavedValue<bool>("recording-blocked-on-noclip");
+        m_includeNoclip = mod->getSavedValue<bool>("include-noclip");
 
         //m_useInterpolation = mod->getSavedValue<bool>("interp-enabled");
         m_useInterpolation = false;
@@ -472,6 +473,7 @@ bool Ghosts::finalizeCurrentAttempt_(bool completed, bool spawnNow, bool allowSi
         return false;
     }
 
+    if (m_current.noclipStatus != NoclipStatus::Detected) m_current.noclipStatus = NoclipStatus::NotDetected;
     m_current.practiceAttempt = practice;
     const int serial = m_current.serial;
     const double base = m_current.baseTimeOffset;
@@ -676,10 +678,8 @@ void Ghosts::invalidatePrimedPlayerObjectRefs() {
             }
         }
 
-        for (size_t idx : m_preloadedIndices) {
-            if (idx < attempts.size()) {
-                attempts[idx].resetPlayback();
-            }
+        for (auto& a : attempts) {
+            if (a.preloaded || a.liveGhostCandidate) a.resetPlayback();
         }
 
         if (m_current.g1) {
@@ -777,6 +777,7 @@ void Ghosts::onQuit() {
             a.g1 = nullptr;
             a.g2 = nullptr;
             a.preloaded = false;
+            a.liveGhostCandidate = false;
             a.primedP1 = false;
             a.primedP2 = false;
         }

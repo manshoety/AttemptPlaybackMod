@@ -11,6 +11,7 @@ using namespace geode::prelude;
 class $modify(MyPauseLayer, PauseLayer) {
     void customSetup() {
         PauseLayer::customSetup();
+        Ghosts::I().resetRecordingSpeedTiming();
 
         NodeIDs::provideFor(this);
         if (!Ghosts::I().isModEnabled()) return;

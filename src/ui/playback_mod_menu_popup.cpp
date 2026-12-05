@@ -230,9 +230,9 @@ void PlaybackModMenu::buildTemplateUI_() {
         "Replay Best",
         menu_selector(PlaybackModMenu::onReplayBest),
         "replay-best-button"_spr,
-        {-141.f, 83.f},
+        {-141.f, 86.f},
         252.f,
-        55.f,
+        45.f,
         1.f,
         0.69f,
         kPopupBigButtonSizeMult
@@ -242,7 +242,7 @@ void PlaybackModMenu::buildTemplateUI_() {
 
     if (auto* frame = CCSpriteFrameCache::sharedSpriteFrameCache()->spriteFrameByName("GJ_featuredIcon_001.png")) {
         auto* icon = CCSprite::createWithSpriteFrame(frame);
-        icon->setPosition({29.f, 27.5f});
+        icon->setPosition({29.f, 22.5f});
         icon->setScale(std::min(1.30f, 34.f / std::max(1.f, icon->getContentSize().height)));
 
         if (auto* visual = replayBestButton->getNormalImage()) {
@@ -260,9 +260,9 @@ void PlaybackModMenu::buildTemplateUI_() {
         "Replay Practice",
         menu_selector(PlaybackModMenu::onReplayPractice),
         "replay-practice-button"_spr,
-        {-141.f, 21.f},
+        {-141.f, 35.f},
         252.f,
-        55.f,
+        45.f,
         1.f,
         0.65f,
         kPopupBigButtonSizeMult
@@ -272,7 +272,7 @@ void PlaybackModMenu::buildTemplateUI_() {
 
     if (auto* frame = CCSpriteFrameCache::sharedSpriteFrameCache()->spriteFrameByName("checkpoint_01_001.png")) {
         auto* icon = CCSprite::createWithSpriteFrame(frame);
-        icon->setPosition({17.f, 27.5f});
+        icon->setPosition({17.f, 22.5f});
         icon->setScale(std::min(1.30f, 34.f / std::max(1.f, icon->getContentSize().height)));
 
         if (auto* visual = replayPracticeButton->getNormalImage()) {
@@ -324,7 +324,12 @@ void PlaybackModMenu::buildTemplateUI_() {
         label->setPosition({x < 0.f ? -253.f : 18.f, y});
         label->setScale(labelScale);
         root->addChild(label);
+        return label;
     };
+
+    m_includeNoclipLabel = addToggle(m_tgIncludeNoclip,
+        menu_selector(PlaybackModMenu::onToggleIncludeNoclip),
+        "IncludeNoclipToggle"_spr, "Include Noclip", -44.f, -5.f, 0.40f);
 
     addToggle(m_tgBlockRecording,
         menu_selector(PlaybackModMenu::onToggleBlockRecording),
@@ -579,6 +584,12 @@ void PlaybackModMenu::refreshReplayButtons_() {
         m_stopReplayBtn->setEnabled(replaying);
     }
 
+    if (m_tgIncludeNoclip) {
+        m_tgIncludeNoclip->setVisible(!replaying);
+        m_tgIncludeNoclip->setEnabled(!replaying && !Ghosts::I().isPreloadingAttempts());
+    }
+    if (m_includeNoclipLabel) m_includeNoclipLabel->setVisible(!replaying);
+
     m_lastReplayingState = replaying;
 }
 
@@ -646,6 +657,11 @@ void PlaybackModMenu::onToggleBlockRecording(CCObject*) {
     Mod::get()->setSavedValue("recording-blocked", on);
     Mod::get()->setSettingValue("recording-blocked", on);
     G.setRecordingBlocked(on);
+}
+
+void PlaybackModMenu::onToggleIncludeNoclip(CCObject*) {
+    auto& G = Ghosts::I();
+    G.setIncludeNoclip(!G.includeNoclip());
 }
 
 void PlaybackModMenu::onToggleBlockRecordingOnNoclip(CCObject*) {
@@ -785,6 +801,7 @@ void PlaybackModMenu::refreshToggles_() {
     if (m_tgGhostsExplodeSFX) m_tgGhostsExplodeSFX->toggle(G.isGhostsExplodeSFXEnabled());
     if (m_tgBlockRecording) m_tgBlockRecording->toggle(!G.isRecordingBlocked());
     if (m_tgBlockRecordingOnNoclip) m_tgBlockRecordingOnNoclip->toggle(!G.isRecordingBlockedOnNoclip());
+    if (m_tgIncludeNoclip) m_tgIncludeNoclip->toggle(G.includeNoclip());
     if (m_tgReplayPreventCompletion) m_tgReplayPreventCompletion->toggle(G.isReplayPreventCompletionEnabled());
 }
 
@@ -828,7 +845,7 @@ bool PracticeRunSelectPopup::init(float width, float height) {
         )->show();
         return false;
     }
-    if (m_runs.empty()) {
+    if (m_allRuns.empty()) {
         replay_ui_detail::setFallbackFlag(false);
         const auto& catalog = G.getAttemptCatalog();
         const bool havePracticeFrames = std::any_of(catalog.begin(), catalog.end(), [](auto const& a) {
@@ -867,19 +884,21 @@ bool PracticeRunSelectPopup::init(float width, float height) {
     };
 
     makeLabel("Select Practice Runs", 0.f, 116.f, 0.68f);
-    makeLabel(
-        "Select runs to include in the playback",
-        0.f,
-        94.f,
-        0.29f,
-        {255, 225, 90}
-    );
+
+    makeLabel("Include Noclip Attempts", -77.f, 94.f, 0.29f);
 
     makeLabel("Sort:", -143.f, 76.f, 0.30f);
 
     auto* controls = CCMenu::create();
     controls->setPosition({0.f, 0.f});
     root->addChild(controls, 10);
+
+    m_includeNoclipToggle = CCMenuItemToggler::createWithStandardSprites(
+        this, menu_selector(PracticeRunSelectPopup::onToggleIncludeNoclip), 0.45f);
+    m_includeNoclipToggle->setPosition({-150.f, 94.f});
+    attemptplayback::bindingcompat::setToggleSizeMult(m_includeNoclipToggle, 0.30f);
+    m_includeNoclipToggle->toggle(G.includeNoclip());
+    controls->addChild(m_includeNoclipToggle);
 
     auto makeButton = [this, controls](
         char const* text,
@@ -1056,6 +1075,7 @@ bool PracticeRunSelectPopup::loadRuns_() {
     }
 
     for (auto const& session : path.sessions) {
+        if (!G.practiceSessionAllowsPlayback(session, true)) continue;
         std::unordered_set<int> serials;
         serials.reserve(session.allAttemptSerials.size() + session.segments.size());
 
@@ -1068,6 +1088,7 @@ bool PracticeRunSelectPopup::loadRuns_() {
 
         RunInfo info{};
         info.sessionId = session.sessionId;
+        info.coreUsesNoclip = !G.practiceSessionAllowsPlayback(session, false);
         info.completed = session.completed;
         info.replayEndTime = CheckpointManager::sessionAbsEnd_(session);
         info.startX = CheckpointManager::sessionStartX_(session);
@@ -1091,6 +1112,7 @@ bool PracticeRunSelectPopup::loadRuns_() {
 
             auto const& attempt = *found->second;
             ++info.attempts;
+            if (attempt.noclipStatus == NoclipStatus::Detected) ++info.noclipAttempts;
 
             info.endX = std::max(info.endX, attempt.endX);
             fallbackEndPercent = std::max(fallbackEndPercent, attempt.endPercent);
@@ -1119,17 +1141,20 @@ void PracticeRunSelectPopup::applyCurrentStartFilter_() {
     m_runs.clear();
     m_runs.reserve(m_allRuns.size());
 
-    const float tolerance = Ghosts::I().getStartPosTolerance();
+    const auto& G = Ghosts::I();
+    const float tolerance = G.getStartPosTolerance();
     for (auto const& run : m_allRuns) {
+        if (!G.includeNoclip() && run.coreUsesNoclip) continue;
         if (m_onlyCurrentStart && m_haveCurrentStart && 
             std::fabs(run.startX - m_currentStartX) > tolerance) {
             continue;
         }
 
         m_runs.push_back(run);
+        if (!G.includeNoclip()) m_runs.back().attempts -= run.noclipAttempts;
     }
 
-    if (m_onlyCurrentStart) {
+    {
         std::unordered_set<int> visible;
         visible.reserve(m_runs.size());
         for (auto const& run : m_runs) visible.insert(run.sessionId);
@@ -1191,13 +1216,13 @@ void PracticeRunSelectPopup::rebuildRows_() {
     };
 
     if (m_runs.empty()) {
-        auto* empty = CCLabelBMFont::create("No runs found from this start position", "bigFont.fnt");
+        auto* empty = CCLabelBMFont::create("No runs match the current filters", "bigFont.fnt");
         empty->setPosition({0.f, -1.f});
         empty->setScale(0.30f);
         empty->setColor({238, 240, 255});
         m_rowsRoot->addChild(empty);
 
-        auto* hint = CCLabelBMFont::create("Turn off Current Start Only to show all runs", "bigFont.fnt");
+        auto* hint = CCLabelBMFont::create("Change Current Start Only or Include Noclip", "bigFont.fnt");
         hint->setPosition({0.f, -20.f});
         hint->setScale(0.18f);
         hint->setColor({255, 225, 90});
@@ -1367,6 +1392,8 @@ void PracticeRunSelectPopup::onToggleRun(CCObject* sender) {
     refreshFooter_();
 }
 
+
+
 void PracticeRunSelectPopup::onToggleAllRuns(CCObject*) {
     if (m_runs.empty()) return;
 
@@ -1389,6 +1416,16 @@ void PracticeRunSelectPopup::onToggleCurrentStart(CCObject*) {
     if (!m_haveCurrentStart) return;
 
     m_onlyCurrentStart = !m_onlyCurrentStart;
+    applyCurrentStartFilter_();
+    sortRuns_();
+    rebuildRows_();
+    refreshFooter_();
+}
+
+void PracticeRunSelectPopup::onToggleIncludeNoclip(CCObject*) {
+    auto& G = Ghosts::I();
+    G.setIncludeNoclip(!G.includeNoclip());
+    if (m_includeNoclipToggle && m_includeNoclipToggle->isToggled() == G.includeNoclip()) m_includeNoclipToggle->toggle(!G.includeNoclip());
     applyCurrentStartFilter_();
     sortRuns_();
     rebuildRows_();
@@ -1526,19 +1563,19 @@ bool PreloadAttemptsPopup::init(float width, float height) {
 
     m_isReplayBest = (m_kind == ReplayKind::BestSingle);
 
-    if (!G.hasAnyReplayDataForCurrentLevel(m_kind)) {
+    if (!G.hasAnyReplayDataForCurrentLevel(m_kind, m_isReplayBest)) {
         replay_ui_detail::setFallbackFlag(false);
 
         if (m_isReplayBest) {
             FLAlertLayer::create(
                 "No Attempts",
-                std::string("There are no recorded normal mode attempts for this level."),
+                std::string("No recorded normal attempts for this level."),
                 "OK"
             )->show();
         } else {
             FLAlertLayer::create(
                 "No Attempts",
-                std::string("There are no recorded practice attempts for this level."),
+                std::string("No eligible practice replay route. Check your selection and Include Noclip."),
                 "OK"
             )->show();
         }
@@ -1559,7 +1596,7 @@ bool PreloadAttemptsPopup::init(float width, float height) {
 
     m_totalAttempts = Ghosts::I().getTotalAttemptsCount();
 
-    if (!m_replayOn || m_totalAttempts <= 0) {
+    if (!m_replayOn || (m_totalAttempts <= 0 && (!m_isReplayBest || G.includeNoclip()))) {
         Ghosts::I().cancelPreloadAttempts(false);
         Ghosts::I().stopReplay();
         Ghosts::I().setActiveGhostsInvisible();
@@ -1589,7 +1626,7 @@ bool PreloadAttemptsPopup::init(float width, float height) {
     int64_t saved = Mod::get()->getSavedValue<int64_t>("preload-attempts");
     int startVal = (saved > 0) ? (int)saved : 500;
     if (m_totalAttempts > 0) startVal = std::clamp(startVal, 0, m_totalAttempts);
-    else startVal = std::max(startVal, 0);
+    else startVal = 0;
 
     auto* bestToggler = m_sortRadio.createToggler(0, 0.8f);
     auto* recentToggler = m_sortRadio.createToggler(1, 0.8f);
@@ -1719,6 +1756,28 @@ bool PreloadAttemptsPopup::init(float width, float height) {
         .parentAtPos(m_mainLayer, Anchor::Center)
         .collect();
 
+    if (m_isReplayBest) {
+        auto* noclipMenu = CCMenu::create();
+        noclipMenu->setPosition({width * 0.5f, height * 0.5f - 23.f});
+        m_mainLayer->addChild(noclipMenu);
+        m_includeNoclipToggle = CCMenuItemToggler::createWithStandardSprites(
+            this, menu_selector(PreloadAttemptsPopup::onToggleIncludeNoclip), 0.5f);
+        m_includeNoclipToggle->setPosition({-80.f, 0.f});
+        attemptplayback::bindingcompat::setToggleSizeMult(m_includeNoclipToggle, 0.30f);
+        m_includeNoclipToggle->toggle(G.includeNoclip());
+        noclipMenu->addChild(m_includeNoclipToggle);
+        auto* label = CCLabelBMFont::create("Include Noclip Attempts", "bigFont.fnt");
+        label->setScale(0.36f);
+        label->setPosition({10.f, 0.f});
+        noclipMenu->addChild(label);
+    } else {
+        auto* label = CCLabelBMFont::create(G.includeNoclip() ?
+            "Noclip attempts included" : "Noclip attempts excluded", "bigFont.fnt");
+        label->setScale(0.36f);
+        label->setPosition({width * 0.5f, height * 0.5f - 23.f});
+        m_mainLayer->addChild(label);
+    }
+
     m_sortRadio.setCallback([this](size_t index) {
         m_sortMode = preloadSortModeFromIndex(index);
         Ghosts::I().setPreloadSortMode(m_sortMode);
@@ -1786,7 +1845,7 @@ int PreloadAttemptsPopup::sanitizeParseClamp_() {
     }
 
     if (v < 0) v = 0;
-    if (m_totalAttempts > 0) v = std::min<long long>(v, m_totalAttempts);
+    v = std::min<long long>(v, std::max(m_totalAttempts, 0));
 
     int clamped = static_cast<int>(v);
 
@@ -1824,6 +1883,10 @@ static int getSettingIntOrDefault_(geode::Mod* mod, const char* key, int def) {
     }
 
 void PreloadAttemptsPopup::refreshInfoLabels_(int clampedN) {
+    if (!m_startedLoading) {
+        if (m_loadBtn) m_loadBtn->setEnabled(m_totalAttempts > 0);
+        if (m_maxBtn) m_maxBtn->setEnabled(m_totalAttempts > 0);
+    }
     if (m_isReplayBest) {
         if (m_percentageLimitEnabledLabel) { // Not using for now since I auto disable this setting on level load so people don't forget
             std::ostringstream ss;
@@ -1868,6 +1931,23 @@ void PreloadAttemptsPopup::refreshInfoLabels_(int clampedN) {
     }
 }
 
+void PreloadAttemptsPopup::onToggleIncludeNoclip(CCObject*) {
+    if (m_startedLoading || !m_isReplayBest) return;
+    auto& G = Ghosts::I();
+    G.setIncludeNoclip(!G.includeNoclip(), true);
+    if (m_includeNoclipToggle && m_includeNoclipToggle->isToggled() == G.includeNoclip()) m_includeNoclipToggle->toggle(!G.includeNoclip());
+    const bool wasEmpty = m_totalAttempts <= 0;
+    m_totalAttempts = G.getTotalAttemptsCount();
+    int n = sanitizeParseClamp_();
+    if (wasEmpty && m_totalAttempts > 0) {
+        const int64_t saved = Mod::get()->getSavedValue<int64_t>("preload-attempts");
+        n = static_cast<int>(std::min<int64_t>(m_totalAttempts, saved > 0 ? saved : 500));
+        setInputValue_(n);
+    }
+    m_lastClampedValue = n;
+    refreshInfoLabels_(n);
+}
+
 void PreloadAttemptsPopup::onPressMax(CCObject*) {
     int v = std::max(m_totalAttempts, 0);
     setInputValue_(v);
@@ -1893,6 +1973,7 @@ void PreloadAttemptsPopup::beginLoading_(int clampedN) {
 
     if (m_loadBtn) m_loadBtn->setEnabled(false);
     if (m_maxBtn)  m_maxBtn->setEnabled(false);
+    if (m_includeNoclipToggle) m_includeNoclipToggle->setEnabled(false);
 
     Ghosts::I().beginPreloadAttempts(clampedN);
 

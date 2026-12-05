@@ -335,10 +335,6 @@ bool AttemptManagerPopup::deleteSelectedAttempts_() {
     return Ghosts::I().deleteAttemptsBySerials(serials);
 }
 
-bool AttemptManagerPopup::deleteAttemptsByPercentRange_(float minPercent, float maxPercent) {
-    return Ghosts::I().deleteAttemptsByEndPercent(minPercent, maxPercent);
-}
-
 bool AttemptManagerPopup::deleteAllAttempts_() {
     return Ghosts::I().deleteCurrentLevelSaveFile();
 }
@@ -498,12 +494,12 @@ void AttemptManagerPopup::showDeletePercentConfirm_(float minPercent, float maxP
     refreshPagingButtons_();
     refreshTabButtons_();
 
-    int matching = 0;
+    std::vector<int> serials;
     for (auto const& a : m_visibleAttempts) {
-        if (a.endPercent >= minPercent && a.endPercent <= maxPercent) ++matching;
+        if (!a.practiceAttempt && a.endPercent >= minPercent && a.endPercent <= maxPercent) serials.push_back(a.serial);
     }
 
-    if (matching <= 0) {
+    if (serials.empty()) {
         std::ostringstream ss;
         ss << "No attempts meet the specified range.\n\n";
         ss << "<cy>Range: " << formatPercent_(minPercent) << " - " << formatPercent_(maxPercent) << "</c>";
@@ -519,14 +515,16 @@ void AttemptManagerPopup::showDeletePercentConfirm_(float minPercent, float maxP
     std::ostringstream ss;
     ss << "Delete attempts ending from <cy>" << formatPercent_(minPercent)
        << "</c> to <cy>" << formatPercent_(maxPercent) << "</c>?\n\n";
-    ss << "Matching attempts: <cy>" << matching << "</c>\n\n";
+    ss << "Run: " << filterText_() << "\n";
+    ss << "Filter: " << noclipFilterText_() << "\n";
+    ss << "Matching attempts: <cy>" << serials.size() << "</c>\n\n";
     ss << "This action cannot be undone.";
 
     createQuickPopup(
         "Confirm Range Delete",
         std::string(ss.str().c_str()),
         "Cancel", "Delete",
-        [this, minPercent, maxPercent](FLAlertLayer*, bool btn2) {
+        [this, serials = std::move(serials)](FLAlertLayer*, bool btn2) {
             m_confirmOpen = false;
 
             if (!btn2 || m_destructiveActionBusy) {
@@ -539,7 +537,7 @@ void AttemptManagerPopup::showDeletePercentConfirm_(float minPercent, float maxP
             refreshPagingButtons_();
             refreshTabButtons_();
 
-            if (deleteAttemptsByPercentRange_(minPercent, maxPercent)) {
+            if (Ghosts::I().deleteAttemptsBySerials(serials)) {
                 m_selectedSerials.clear();
                 m_selectedSerial = -1;
                 queueRefreshManagePage_(true);
@@ -580,7 +578,7 @@ void AttemptManagerPopup::showDeleteAllConfirm_() {
     refreshTabButtons_();
 
     std::ostringstream ss;
-    ss << "Are you sure you want to delete ALL saved attempts for this level?\nThis inclused all practice mode attempts.\n\n";
+    ss << "Are you sure you want to delete ALL saved attempts for this level?\nThis includes practice attempts and ignores all filters.\n\n";
     ss << "<cy>File: " << filename << "</c>\n\n";
     ss << "This action cannot be undone!";
 
@@ -641,7 +639,7 @@ void AttemptManagerPopup::showDeleteNormalRunConfirm_(int groupId) {
     refreshTabButtons_();
 
     std::ostringstream ss;
-    ss << "Delete all attempts in this run?\n\n";
+    ss << "Delete all attempts in this run? This ignores the noclip filter.\n\n";
     ss << "<cy>" << normalRunText_(*group) << "</c>\n";
     ss << "Attempts in run: <cy>" << group->count << "</c>\n";
     ss << "Best: <cy>" << formatPercent_(group->bestEndPercent) << "</c>\n\n";
@@ -712,7 +710,7 @@ void AttemptManagerPopup::showDeletePracticeSessionConfirm_(int sessionId) {
     ss << "<cy>" << practiceSessionText_(*session) << "</c>\n";
     ss << "Attempts in session: <cy>" << session->totalAttempts << "</c>\n";
     ss << "Replay path attempts: <cr>" << session->replayPathAttempts << "</c>\n\n";
-    ss << "This deletes the full session and cannot be undone.";
+    ss << "This deletes the full session, ignoring the noclip filter, and cannot be undone.";
 
     createQuickPopup(
         "Delete Practice Session",
@@ -759,7 +757,8 @@ void AttemptManagerPopup::showNormalInfo_() {
         std::string(
             "Normal attempts are grouped by start position.\n\n"
             "Click a run to edit only attempts from that start position.\n"
-            "When editing a run, the arrow next to <cy>Start %</c> takes you back to the run list."
+            "When editing a run, the arrow next to <cy>Start %</c> takes you back to the run list.\n\n"
+            "Non-noclip means no noclip was detected. Older recordings are Unknown. Select All and Delete Range respect the current attempt filter. Delete Range uses ending percentages."
         ),
         "OK"
     )->show();
@@ -771,20 +770,23 @@ void AttemptManagerPopup::showPracticeInfo_() {
         std::string(
             "Practice attempts are grouped by practice session.\n\n"
             "Deleting a session removes every attempt and the replay path.\n"
-            "Inside a session, only attempts that are not part of the replay path can be deleted."
+            "Inside a session, only attempts that are not part of the replay path can be deleted.\n\n"
+            "Non-noclip means no noclip was detected. Older recordings are Unknown. Select Deletable respects the current filter."
         ),
         "OK"
     )->show();
 }
 
 void AttemptManagerPopup::showReplayPathInfo_() {
+    auto const* session = findPracticeSession_(m_selectedPracticeSessionId);
+    const auto status = session ? fmt::format("\n\nNoclip: {} | Unknown: {}", session->replayPathNoclip, session->replayPathUnknown) : std::string{};
     FLAlertLayer::create(
         "Replay Path Attempts",
         std::string(
             "These attempts are part of the practice replay path.\n\n"
             "They cannot be deleted individually because they are used to build the full practice replay route.\n"
             "To remove them, delete the full practice session."
-        ),
+        ) + status,
         "OK"
     )->show();
 }

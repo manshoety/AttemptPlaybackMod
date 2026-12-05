@@ -1,3 +1,14 @@
+# v1.6.0-beta.9
+CHANGES:
+- Did a bunch of nonsense to make the mod give you basically no delay even on insanely high fps frame perfects (like king von)
+- Bunch of playback performance improvements
+- Playback backend is smarter and more compatible for when I fully support platformer mode in the future
+ADDITIONS:
+- Noclip attempts are flagged and sortable
+- Auto repair for corrupted save files
+FIXES:
+- Save file safety (auto catch invalid percentage values)
+- Testmode state for startpos
 # v1.6.0-beta.8
 FIXES:
 - normal playback forcing safe mode to remain enabled after stopping in some situations

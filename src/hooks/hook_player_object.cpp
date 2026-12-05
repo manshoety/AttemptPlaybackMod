@@ -21,7 +21,7 @@ class $modify(MyPlayerObject, PlayerObject) {
         auto& G = Ghosts::I();
 
         auto* pl = G.getPlayLayer();
-        if (!pl || !G.shouldHandlePlayLayer(pl)) return nullptr;
+        if (!pl || !G.isModEnabledForPlayLayer(pl)) return nullptr;
 
         auto* p1 = pl->m_player1;
         auto* p2 = pl->m_player2;
@@ -83,6 +83,10 @@ class $modify(MyPlayerObject, PlayerObject) {
     // Still have no clue why GD sometimes sets this value to actual garbage when I mess with the real player position (super wrong y pos like 405)
     void setPosition(CCPoint const& position) {
         auto& ghosts = Ghosts::I();
+        if (!ghosts.isBotActive()) {
+            PlayerObject::setPosition(position);
+            return;
+        }
 
         auto* pl = attachedPlayLayerForThis_();
         const bool isP1 = pl && this == pl->m_player1;
@@ -93,7 +97,7 @@ class $modify(MyPlayerObject, PlayerObject) {
         //log::info("x: {}, y: {}", position.x, position.y);
         //log::info("Position is valid");
 
-        if (pl && ghosts.shouldHandlePlayLayer(pl) && ghosts.isBotActive()) {
+        if (pl) {
             if (ghosts.isResetting()) {
                 PlayerObject::setPosition(position);
                 return;
@@ -128,61 +132,57 @@ class $modify(MyPlayerObject, PlayerObject) {
 
     void update(float p0) { //  is p0 the frac of real GJ update?
         auto& G = Ghosts::I();
-        if (G.isModEnabled()) {
-            if (auto* pl = attachedPlayLayerForThis_()) {
-                if (G.shouldHandlePlayLayer(pl)) {
-                    // log::info("p1: {}, p2: {}", this == pl->m_player1, this == pl->m_player2);
-                    if (this == pl->m_player1) {
-                        //log::info("update");
-                        G.setdisablePlayerMove(false);
+        if (auto* pl = attachedPlayLayerForThis_()) {
+            // log::info("p1: {}, p2: {}", this == pl->m_player1, this == pl->m_player2);
+            if (this == pl->m_player1) {
+                //log::info("update");
+                G.setdisablePlayerMove(false);
 
-                        G.preUpdate();
-                        
-                        G.applySegmentBasedReplay_(/*isPlayer1*/true);
-                        
-                        G.beginPostUpdateTick_();
+                G.preUpdate();
 
-                        G.recordUpdate(/*isPlayer1*/true);
+                G.applySegmentBasedReplay_(/*isPlayer1*/true);
 
-                        G.endPostUpdateTick_();
+                G.beginPostUpdateTick_();
 
-                        // if (!Ghosts::I().isBotActive()) 
-                        PlayerObject::update(p0);
+                G.recordUpdate(/*isPlayer1*/true);
 
-                        //log::info("update done");
-                        //Ghosts::I().updateClickState(/*isPlayer1*/true);
+                G.endPostUpdateTick_();
 
-                        G.setdisablePlayerMove(true);
+                // if (!Ghosts::I().isBotActive())
+                PlayerObject::update(p0);
 
-                        return;
-                    }
-                    else if (this == pl->m_player2) {
-                        G.setdisablePlayerMove(false);
+                //log::info("update done");
+                //Ghosts::I().updateClickState(/*isPlayer1*/true);
 
-                        G.preUpdateP2();
-                        
-                        G.applySegmentBasedReplay_(/*isPlayer1*/false);
-                        
-                        G.beginPostUpdateTick_();
+                G.setdisablePlayerMove(true);
 
-                        
-                        G.recordUpdate(/*isPlayer1*/false);
-                        
-                        G.endPostUpdateTick_();
+                return;
+             }
+            else if (this == pl->m_player2) {
+                G.setdisablePlayerMove(false);
 
-                        
-                        // if (!Ghosts::I().isBotActive())
-                        PlayerObject::update(p0);
+                G.preUpdateP2();
 
-                        //Ghosts::I().updateClickState(/*isPlayer1*/false);
-                        G.setdisablePlayerMove(true);
+                G.applySegmentBasedReplay_(/*isPlayer1*/false);
 
-                        return;
-                    }
-                    //log::info("[PlayerObject] update {}", p0);
-                }
+                G.beginPostUpdateTick_();
+
+
+                G.recordUpdate(/*isPlayer1*/false);
+
+                G.endPostUpdateTick_();
+
+
+                // if (!Ghosts::I().isBotActive())
+                PlayerObject::update(p0);
+
+                //Ghosts::I().updateClickState(/*isPlayer1*/false);
+                G.setdisablePlayerMove(true);
+
+                return;
             }
-        }
+            //log::info("[PlayerObject] update {}", p0);
+         }
         PlayerObject::update(p0);
     }
 
@@ -206,18 +206,14 @@ class $modify(MyPlayerObject, PlayerObject) {
     void updateRotation(float dt) {
         PlayerObject::updateRotation(dt);
         auto& G = Ghosts::I();
-        if (G.isModEnabled()) {
-            if (auto* pl = attachedPlayLayerForThis_()) {
-                if (G.shouldHandlePlayLayer(pl)) {
-                    if (this == pl->m_player1) {
-                        G.recordUpdate(/*isPlayer1*/true, true);
-                        return;
-                    }
-                    else if (this == pl->m_player2) {
-                        G.recordUpdate(/*isPlayer1*/false, true);
-                        return;
-                    }
-                }
+        if (auto* pl = attachedPlayLayerForThis_()) {
+            if (this == pl->m_player1) {
+                G.recordUpdate(/*isPlayer1*/true, true);
+                return;
+            }
+            else if (this == pl->m_player2) {
+                G.recordUpdate(/*isPlayer1*/false, true);
+                return;
             }
         }
     }
@@ -227,7 +223,7 @@ class $modify(MyPlayerObject, PlayerObject) {
     void setVisible(bool visible) {
 
         auto& G = Ghosts::I();
-        if (G.isModEnabled() && G.isBotActive() && this->isVisible() != visible) {
+        if (G.isBotActive() && G.isModEnabled() && this->isVisible() != visible) {
             if (this->m_waveTrail) attemptplayback::bindingcompat::resetWaveTrail(this->m_waveTrail);
         }
         

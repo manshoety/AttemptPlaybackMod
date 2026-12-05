@@ -206,7 +206,9 @@ bool Ghosts::startReplayPractice() {
             restartLevel();
             m_currentReplayStartPos.x = m_pl->m_player1->m_positionX;
             m_currentReplayStartPos.y = m_pl->m_player1->m_positionY;
-            selectedSession = m_checkpointMgr.selectBestSessionForStartX_RankByTime(m_currentReplayStartPos.x, kReplayStartTolerance);
+            selectedSession = m_checkpointMgr.selectBestSessionForStartX_RankByTime(
+                m_currentReplayStartPos.x, kReplayStartTolerance,
+                [this](auto const& s) { return practiceSessionAllowsPlayback(s); });
         }
 
         if (selectedSession <= 0 || m_checkpointMgr.noValidSessionForStartX()) {
@@ -504,6 +506,7 @@ int Ghosts::chooseReplayOwnerFromFinishedPreload_() {
 
             const Attempt& a = attempts[idx];
 
+            if (!allowsNoclipStatus(a.noclipStatus)) continue;
             if (!a.preloaded) { 
                 log::info("not preloaded");
                 continue;
@@ -550,7 +553,7 @@ bool Ghosts::replayBestSetOwner() {
         }
 
         Attempt* chosen = ensureAttemptLoadedBySerialAndPractice_(serial, false, false);
-        if (!chosen || chosen->p1.empty()) {
+        if (!chosen || chosen->p1.empty() || !allowsNoclipStatus(chosen->noclipStatus)) {
             log::warn("[Bot] startReplayBest: failed to load chosen attempt serial={}", serial);
             m_replayOwnerSerial = -1;
             m_replayOwnerIndex = -1;
@@ -840,7 +843,7 @@ void Ghosts::preUpdate() {
         m_noP2Check = true;
 
         // log::info("m_prevHadP2: {}", m_prevHadP2);
-        // log::info("m_levelFlipping: {}", m_gl->m_gameState.m_levelFlipping);
+        // log::info("m_levelFlipping: {}", m_gl->m_gameState.m_levelFlipProgress);
 
         if (!botActive) return;
         if (!m_prevHadP2) m_px2 = m_px;

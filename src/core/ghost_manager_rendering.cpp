@@ -2,6 +2,14 @@
 #include "geode6_binding_compat.hpp"
 #include "preload_sort_keys.hpp"
 
+void Ghosts::flushDueAutosave() {
+    if (!m_autosaveEnabled || !hasCurrentPersistenceTarget_()) return;
+    const float every = std::max(1, m_autosaveMinutes) * 60.0f;
+    if (m_autosaveAccum < every) return;
+    m_autosaveAccum = 0.f;
+    saveNewAttemptsForCurrentLevel();
+}
+
 void Ghosts::postUpdate() {
         if (!modEnabled || !m_pl || m_is_quitting) { 
             ++m_frameCounter; 
@@ -54,12 +62,11 @@ void Ghosts::postUpdate() {
         m_prevSessionTime = m_currentSessionTime;
 
         if (m_autosaveEnabled && hasCurrentPersistenceTarget_()) {
-            m_autosaveAccum += static_cast<float>(std::max(0.0, dt));
             const float every = std::max(1, m_autosaveMinutes) * 60.0f;
-            if (m_autosaveAccum >= every) {
-                m_autosaveAccum = 0.f;
-                saveNewAttemptsForCurrentLevel();
+            if (m_autosaveAccum < every) {
+                m_autosaveAccum += static_cast<float>(std::max(0.0, dt));
             }
+            if (!recording && m_autosaveAccum >= every) flushDueAutosave();
         }
         if (isPureRecordingMode_() || isPreloadingAttempts()) {
             ++m_frameCounter;
@@ -138,240 +145,181 @@ void Ghosts::postUpdate() {
                 cocos2d::CCPoint tl = worldNode->convertToNodeSpace(tlScreen);
                 cocos2d::CCPoint br = worldNode->convertToNodeSpace(brScreen);
 
-                // Handle mirror portal coordinate inversion
-                if (tl.x > br.x) std::swap(tl.x, br.x);
-                if (br.y > tl.y) std::swap(br.y, tl.y);
+                // All camera corners
+                const auto tr = worldNode->convertToNodeSpace({brScreen.x, tlScreen.y});
+                const auto bl = worldNode->convertToNodeSpace({tlScreen.x, brScreen.y});
+                const float minX = std::min({tl.x, br.x, tr.x, bl.x});
+                const float maxX = std::max({tl.x, br.x, tr.x, bl.x});
+                const float minY = std::min({tl.y, br.y, tr.y, bl.y});
+                const float maxY = std::max({tl.y, br.y, tr.y, bl.y});
+                tl = cocos2d::CCPoint(minX, maxY);
+                br = cocos2d::CCPoint(maxX, minY);
                 
                 // Add margins
                 tl.x -= 30.f; tl.y += 30.f;
                 br.x += 30.f; br.y -= 30.f;
 
 
-                const bool skip_m_grid = false;
-                if (skip_m_grid) {
-                    m_cachedCandidates = m_preloadedIndices;
-                }
-                else {
-                    if (m_replayKind == ReplayKind::BestSingle && m_onlyShowGhostsThatPassedPercent) {
-                        // Get view bounds and candidates, cached by bin
-                        const int wantL = XBatchGrid::binOf(tl.x, m_gridThreshold.binW);
-                        const int wantR = XBatchGrid::binOf(br.x, m_gridThreshold.binW);
-
-                        if (wantL != m_cachedBinL || wantR != m_cachedBinR) {
-                            m_gridThreshold.candidates_u32(tl.x, br.x, m_cachedCandidates);
-                            m_cachedBinL = wantL;
-                            m_cachedBinR = wantR;
-                        }
-                    }
-                    else {
-                        // Get view bounds and candidates, cached by bin
-                        const int wantL = XBatchGrid::binOf(tl.x, m_grid.binW);
-                        const int wantR = XBatchGrid::binOf(br.x, m_grid.binW);
-
-                        if (wantL != m_cachedBinL || wantR != m_cachedBinR) {
-                            m_grid.candidates_u32(tl.x, br.x, m_cachedCandidates);
-                            m_cachedBinL = wantL;
-                            m_cachedBinR = wantR;
-                        }
-                    }
-                }
-
-                // log::info("[SCREEN] tl.x: {}, br.x: {}, tl.y: {}, br.y: {}", tl.x, br.x, tl.y, br.y);
-                // log::info("[BIN] m_cachedBinL: {}, m_cachedBinR: {}", m_cachedBinL, m_cachedBinR);
-
-                // Pre-compute filter settings
-                const std::optional<bool> wantPractice = botActive ? 
-                    practiceFilterForGhosts_() : 
+                // Actual playback start for ghosts is time based
+                const std::optional<bool> wantPractice = botActive ?
+                    practiceFilterForGhosts_() :
                     std::optional<bool>(m_pl && m_pl->m_isPracticeMode);
-                
                 const size_t bestIdx = onlyBestGhost ? pickWinningOrBestIndex_(wantPractice) : SIZE_MAX;
-                const uint32_t candidateCount = m_cachedCandidates.size();
+                const bool thresholdOnly = m_replayKind == ReplayKind::BestSingle && m_onlyShowGhostsThatPassedPercent;
+
                 
-                // Pre-allocate with estimated capacity
+                
                 std::vector<size_t> showable;
-                //showable.reserve(m_limitVisibleGhosts ? static_cast<size_t>(m_maxVisibleGhosts) : candidateCount);
-                showable.reserve(candidateCount);
+                showable.reserve(std::min(attempts.size(), static_cast<size_t>(m_playerObjectPool.capacity())));
+                m_wantToPrimeIndices.clear();
+                m_wantToPrimeSet.clear();
+                m_waitingDeathOrderDirty = false;
 
-                //log::info("candidateCount: {}", candidateCount);
-
-                // Sort waiting queue
-                if (m_waitingDeathOrderDirty) {
-                    std::sort(m_wantToPrimeIndices.begin(), m_wantToPrimeIndices.end(),
-                        [&](size_t lhs, size_t rhs) {
-                            auto makeKey = [&](size_t idx) {
-                                attemptplayback::DeathFirstKey key{};
-                                if (idx >= attempts.size()) {
-                                    key.serial = UINT32_MAX;
-                                    return key;
-                                }
-                                auto const& a = attempts[idx];
-                                key.serial = static_cast<uint32_t>(a.serial);
-                                key.completed = a.completed;
-                                key.hasEndT = !a.p1.empty() || !a.p2.empty();
-                                key.endT = std::max(
-                                    a.p1.empty() ? 0.0 : static_cast<double>(a.p1.back().t),
-                                    a.p2.empty() ? 0.0 : static_cast<double>(a.p2.back().t));
-                                return key;
-                            };
-                            return attemptplayback::deathFirstLess(makeKey(lhs), makeKey(rhs));
-                        });
-                    m_waitingDeathOrderDirty = false;
-                }
-
-                // Prime any ones we wanted to prime but didn't have player objects for
-                const int maxPreloadPerFrame = 9999;
-                size_t currentPreloaded = 0;
-                
-                for (auto it = m_wantToPrimeIndices.begin(); 
-                    it != m_wantToPrimeIndices.end(); ) {
-                    if (currentPreloaded >= maxPreloadPerFrame) break;
-                    if (m_playerObjectPool.inUseCount() >= m_playerObjectPool.capacity() - 2) break;
-
-                    size_t ai = *it;
-                    if (ai >= attempts.size()) {
-                        m_wantToPrimeSet.erase(ai);
-                        it = m_wantToPrimeIndices.erase(it);
-                        continue;
+                auto releaseVisuals = [&](Attempt& a) {
+                    a.setP1Visible(false);
+                    a.setP2Visible(false);
+                    if (a.g1Idx >= 0) {
+                        m_playerObjectPool.releaseIndex(a.g1Idx);
+                        a.g1Idx = -1;
+                        a.g1 = nullptr;
                     }
-                    Attempt& a = attempts[ai];
-
-                    // false when the ghost would start already dead
-                    if (primeGhostToPX_(a, ai, px, px2)) {
+                    if (a.g2Idx >= 0) {
+                        m_playerObjectPool.releaseIndex(a.g2Idx);
+                        a.g2Idx = -1;
+                        a.g2 = nullptr;
+                    }
+                    a.primedP1 = a.primedP2 = false;
+                };
+                auto inDeathArea = [&](const Frame& f) {
+                    return !(f.x < tl.x || f.x > br.x || f.y < br.y || f.y > tl.y);
+                };
+                auto addShowable = [&](size_t ai, Attempt& a) {
+                    if (!a.colorsAssigned) refreshAttemptColors_(a);
+                    if (a.opacity != opacity) updateOpacityForAttempt(a, opacity);
+                    showable.push_back(ai);
+                    ++GhostsVisibleThisFrame;
+                };
+                auto prime = [&](size_t ai, Attempt& a) {
+                    if (primeGhostToPX_(a, ai, px, px2) && (a.primedP1 || a.primedP2)) {
                         if (m_primedSet.insert(ai).second) m_primedIndices.push_back(ai);
-
-                        if (!a.colorsAssigned) {
-                            refreshAttemptColors_(a);
-                        }
-                        if (a.opacity != opacity) {
-                            updateOpacityForAttempt(a, opacity);
-                        }
-
-                        showable.push_back(ai);
-                        GhostsVisibleThisFrame ++;
-                        currentPreloaded++;
                     }
-                    else if (!a.completed) countGhostTextDeathOnce_(a);
-                    m_wantToPrimeSet.erase(ai);
-                    it = m_wantToPrimeIndices.erase(it);
+                };
 
-                }
-
-                // Main candidate processing loop
-                for (size_t cidx = 0; cidx < candidateCount; ++cidx) {
-                    const size_t ai = m_cachedCandidates[cidx];
-                    //log::info("cidx: {}", cidx);
-                    //log::info("ai: {}", ai);
-                    if (UNLIKELY(ai >= attempts.size())) continue;
-
-                    if (m_limitVisibleGhosts && GhostsVisibleThisFrame >= m_maxVisibleGhosts) continue;
-                    
+                for (size_t ai = 0; ai < attempts.size(); ++ai) {
                     Attempt& a = attempts[ai];
-
-                    if (a.p1.empty()) continue;
+                    if (!a.preloaded && !a.liveGhostCandidate) continue;
+                    if (a.p1.empty() || !allowsNoclipStatus(a.noclipStatus)) continue;
                     if (onlyBestGhost && ai != bestIdx) continue;
-                    //if (!matchesPracticeFilter_(a, wantPractice)) continue;
-                    //if (!matchesStartPositionFilter_(a)) continue;
+                    if (thresholdOnly && (!a.preloaded || a.practiceAttempt ||
+                        a.endPercent < m_GhostsPassedPercentThreshold)) continue;
 
-                    // Owner check
                     if (isOwnerAnywhereInRoute_(a)) {
                         if (a.g1) a.setP1Visible(false);
                         if (a.g2) a.setP2Visible(false);
                         a.primedP1 = a.primedP2 = false;
-                        // log::info("[OWNER REJECT] ai: {}", ai);
                         continue;
                     }
 
+                    // Resolve the existing offset before testing start time
+                    if (!a.offsetApplied) {
+                        if (isRouteOwnerForOffset_(a)) clearGhostOffset_(a);
+                        else {
+                            applyRandomOffsetSingle(a, false);
+                            a.offsetApplied = true;
+                        }
+                    }
                     const double ghostTime = std::max(0.0, m_currentSessionTime + a.ghostOffsetTime);
-                    const double firstTimeP1 = a.p1.front().t;
-
-                    // log::info("[OWNER] ai: {}", ai);
-                    
-                    if (ghostTime < firstTimeP1 - 0.0001) {
+                    if (a.eolFrozenP1 && ghostTime < a.frozenAtTime - 0.02) {
+                        a.eolFrozenP1 = a.eolFrozenP2 = false;
+                        a.primedP1 = a.primedP2 = false;
+                    }
+                    if (ghostTime < a.p1.front().t - 0.0001) {
                         a.setP1Visible(false);
                         a.setP2Visible(false);
                         a.primedP1 = a.primedP2 = false;
                         continue;
                     }
-                    // log::info("[TIME] ai: {}", ai);
 
+                    // Ghost can pass end time while waiting for visual slot
+                    // Record terminal pose without replaying old death effects
+                    if (!a.eolFrozenP1 && !a.primedP1 &&
+                        ghostTime > static_cast<double>(a.p1.back().t) + 0.02) {
+                        a.eolFrozenP1 = a.eolFrozenP2 = true;
+                        a.frozenAtTime = a.p1.back().t;
+                        a.i1 = a.d1 = a.p1.size() - 1;
+                        if (a.hadDual && !a.p2.empty()) {
+                            a.i2 = a.d2 = idxForTime(a.acc2Time, a.p2, a.frozenAtTime);
+                        }
+                        if (m_primedSet.insert(ai).second) m_primedIndices.push_back(ai);
+                        if (!a.completed) countGhostTextDeathOnce_(a);
+                    }
 
                     if (a.eolFrozenP1) {
-                        // remove on death (if ghosts explode, meaning they disapear so I can remove them early)
-                        // or remove them if I need player objects freed up
                         if (a.completed || m_ghostsExplode) {
-                            a.setP1Visible(false);
-                                a.setP2Visible(false);
-                                // pool release player objects
-                                if (a.g1Idx >= 0) {
-                                    m_playerObjectPool.releaseIndex(a.g1Idx);
-                                    a.g1Idx = -1;
-                                    a.g1 = nullptr;
-                                }
-                                if (a.g2Idx >= 0) {
-                                    m_playerObjectPool.releaseIndex(a.g2Idx);
-                                    a.g2Idx = -1;
-                                    a.g2 = nullptr;
-                                }
-                                continue;
-                        }
-
-                        // Screen culling (dead and offscreen)
-                        if (a.d1 < a.p1.size()) {
-                            const float sx = a.p1[a.d1].x;
-                            const float sy = a.p1[a.d1].y;
-                            if (sx < tl.x || sx > br.x || sy < br.y || sy > tl.y) {
-                                a.setP1Visible(false);
-                                a.setP2Visible(false);
-                                // pool release player objects
-                                if (a.g1Idx >= 0) {
-                                    m_playerObjectPool.releaseIndex(a.g1Idx);
-                                    a.g1Idx = -1;
-                                    a.g1 = nullptr;
-                                }
-                                if (a.g2Idx >= 0) {
-                                    m_playerObjectPool.releaseIndex(a.g2Idx);
-                                    a.g2Idx = -1;
-                                    a.g2 = nullptr;
-                                }
-                                continue;
-                            }
-                        }
-                    }
-
-                    // log::info("[EOL] ai: {}", ai);
-
-                    const bool showP2 = a.hadDual && !a.p2.empty() &&
-                        (ghostTime >= a.p2.front().t - 0.0001);
-
-                    if (!a.primedP1 || (showP2 && !a.primedP2)) {
-                        if ((m_playerObjectPool.inUseCount() < m_playerObjectPool.capacity() - 2)
-                    || a.g1 || a.g2) {
-                            // false when the ghost would start already dead
-                            if (primeGhostToPX_(a, ai, px, px2)) {
-                                if (m_primedSet.insert(ai).second) m_primedIndices.push_back(ai);
-                            }
-                            else if (!a.completed) countGhostTextDeathOnce_(a);
-                        }
-                        else {
-                            if (m_wantToPrimeSet.insert(ai).second) {
-                                m_wantToPrimeIndices.push_back(ai);
-                                m_waitingDeathOrderDirty = true;
-                            }
+                            releaseVisuals(a);
                             continue;
                         }
+
+                        const bool p2AtDeath = a.hadDual && !a.p2.empty() &&
+                            a.frozenAtTime >= static_cast<double>(a.p2.front().t) - 0.0001;
+                        const Frame& f1 = a.p1[std::min(a.d1, a.p1.size() - 1)];
+                        const Frame* f2 = p2AtDeath ? &a.p2[std::min(a.d2, a.p2.size() - 1)] : nullptr;
+                        if (!inDeathArea(f1) && (!f2 || !inDeathArea(*f2))) {
+                            // Don't throw away wave history (or dash effects) 
+                            // Frozen icons, save index to restore the same pose if the camera returns
+                            
+                            const bool keepEffects = a.trailactive1 || a.trailactive2 ||
+                                (a.g1 && ((waveTrailGhost && f1.mode == IconType::Wave) || f1.isDashing)) ||
+                                (a.g2 && f2 && ((waveTrailGhost && f2->mode == IconType::Wave) || f2->isDashing));
+                            if (!keepEffects) releaseVisuals(a);
+                            else if (lockGhostX) {
+                                
+                                
+                                a.setP1Visible(false);
+                                a.setP2Visible(false);
+                            }
+                            if (!keepEffects || lockGhostX) continue;
+                        }
                     }
 
-                    // log::info("[PRIMED] ai: {}", ai);
-
-                    if (!a.colorsAssigned) {
-                        refreshAttemptColors_(a);
+                    if (m_limitVisibleGhosts && GhostsVisibleThisFrame >= m_maxVisibleGhosts) continue;
+                    const double poseTime = a.eolFrozenP1 ? a.frozenAtTime : ghostTime;
+                    const bool showP2 = a.hadDual && !a.p2.empty() &&
+                        poseTime >= static_cast<double>(a.p2.front().t) - 0.0001;
+                    if (!a.g1 && !a.g2) {
+                        m_wantToPrimeIndices.push_back(ai);
+                        continue;
                     }
-                    if (a.opacity != opacity) {
-                        updateOpacityForAttempt(a, opacity);
-                    }
+                    if (!a.primedP1 || (showP2 && !a.primedP2)) prime(ai, a);
+                    if (a.primedP1 || a.primedP2) addShowable(ai, a);
+                }
 
-                    showable.push_back(ai);
-                    GhostsVisibleThisFrame ++;
+                
+                
+                if (m_playerObjectPool.inUseCount() < m_playerObjectPool.capacity() - 2 &&
+                    !m_wantToPrimeIndices.empty()) {
+                    auto makeKey = [&](size_t ai) {
+                        const auto& a = attempts[ai];
+                        attemptplayback::DeathFirstKey key{};
+                        key.serial = static_cast<uint32_t>(a.serial);
+                        key.completed = a.completed;
+                        key.hasEndT = !a.p1.empty() || !a.p2.empty();
+                        key.endT = std::max(
+                            a.p1.empty() ? 0.0 : static_cast<double>(a.p1.back().t),
+                            a.p2.empty() ? 0.0 : static_cast<double>(a.p2.back().t));
+                        return key;
+                    };
+                    std::sort(m_wantToPrimeIndices.begin(), m_wantToPrimeIndices.end(),
+                        [&](size_t lhs, size_t rhs) {
+                            return attemptplayback::deathFirstLess(makeKey(lhs), makeKey(rhs));
+                        });
+                    for (size_t ai : m_wantToPrimeIndices) {
+                        if (m_playerObjectPool.inUseCount() >= m_playerObjectPool.capacity() - 2) break;
+                        if (m_limitVisibleGhosts && GhostsVisibleThisFrame >= m_maxVisibleGhosts) break;
+                        Attempt& a = attempts[ai];
+                        prime(ai, a);
+                        if (a.primedP1 || a.primedP2) addShowable(ai, a);
+                    }
                 }
 
                 // Update visible ghosts
@@ -436,11 +384,11 @@ bool Ghosts::primeGhostToPX_(Attempt& a, size_t attemptIdx, float pxw, float px2
             }
         }
 
-        double ghostTime = m_currentSessionTime + a.ghostOffsetTime;
+        double ghostTime = a.eolFrozenP1 ? a.frozenAtTime : m_currentSessionTime + a.ghostOffsetTime;
         if (ghostTime < 0.0) ghostTime = 0.0;
 
         constexpr double kPrimeEolTolerance = 0.02;
-        if (!a.p1.empty() && ghostTime > static_cast<double>(a.p1.back().t) + kPrimeEolTolerance) {
+        if (!a.eolFrozenP1 && !a.p1.empty() && ghostTime > static_cast<double>(a.p1.back().t) + kPrimeEolTolerance) {
             return false;
         }
         
@@ -464,8 +412,10 @@ bool Ghosts::primeGhostToPX_(Attempt& a, size_t attemptIdx, float pxw, float px2
                 //else log::info("NOT g1 or empty");
             }
             
-            a.i1 = idxForTime(a.acc1Time, a.p1, ghostTime);
-            a.d1 = std::min(a.i1, a.p1.size() - 1);
+            if (!a.eolFrozenP1) {
+                a.i1 = idxForTime(a.acc1Time, a.p1, ghostTime);
+                a.d1 = std::min(a.i1, a.p1.size() - 1);
+            }
 
             const Frame& f = a.p1[a.d1];
 
@@ -501,7 +451,7 @@ bool Ghosts::primeGhostToPX_(Attempt& a, size_t attemptIdx, float pxw, float px2
             a.previouslyHolding1 = f.hold;
             a.previouslyHoldingL1 = f.holdL;
             a.previouslyHoldingR1 = f.holdR;
-            a.primedP1 = true;
+            a.primedP1 = a.g1.data() != nullptr;
         }
 
         const bool p2HasStarted =
@@ -532,8 +482,10 @@ bool Ghosts::primeGhostToPX_(Attempt& a, size_t attemptIdx, float pxw, float px2
                     setPOFrameForIcon(a.g2, a.g2CurMode, a, m_randomIcons);
                 }
             }
-            a.i2 = idxForTime(a.acc2Time, a.p2, ghostTime);
-            a.d2 = std::min(a.i2, a.p2.size() - 1);
+            if (!a.eolFrozenP1) {
+                a.i2 = idxForTime(a.acc2Time, a.p2, ghostTime);
+                a.d2 = std::min(a.i2, a.p2.size() - 1);
+            }
 
             const Frame& f2 = a.p2[a.d2];
 
@@ -567,7 +519,7 @@ bool Ghosts::primeGhostToPX_(Attempt& a, size_t attemptIdx, float pxw, float px2
             a.previouslyHolding2 = f2.hold;
             a.previouslyHoldingL2 = f2.holdL;
             a.previouslyHoldingR2 = f2.holdR;
-            a.primedP2 = true;
+            a.primedP2 = a.g2.data() != nullptr;
 
             refreshAttemptColors_(a);
         }
@@ -669,7 +621,7 @@ size_t Ghosts::pickWinningOrBestIndex_(std::optional<bool> wantPractice) const {
         if (m_lastWinSerial != -1) {
             for (size_t i = 0; i < attempts.size(); ++i) {
                 const auto& a = attempts[i];
-                if (a.serial == m_lastWinSerial && !a.p1.empty() && matchesPracticeFilter_(a, wantPractice)) {
+                if (a.serial == m_lastWinSerial && !a.p1.empty() && allowsNoclipStatus(a.noclipStatus) && matchesPracticeFilter_(a, wantPractice)) {
                     return i;
                 }
             }
@@ -682,7 +634,7 @@ size_t Ghosts::pickWinningOrBestIndex_(std::optional<bool> wantPractice) const {
         for (size_t i = 0; i < attempts.size(); ++i) {
             const auto& a = attempts[i];
             if (!a.completed || a.p1.empty()) continue;
-            if (!matchesPracticeFilter_(a, wantPractice)) continue;
+            if (!allowsNoclipStatus(a.noclipStatus) || !matchesPracticeFilter_(a, wantPractice)) continue;
             float x = lastXOf_(a.p1);
             if (x > bestWinX || (x == bestWinX && a.serial > bestWinSerial)) {
                 bestWinX = x;
@@ -699,7 +651,7 @@ size_t Ghosts::pickWinningOrBestIndex_(std::optional<bool> wantPractice) const {
         for (size_t i = 0; i < attempts.size(); ++i) {
             const auto& a = attempts[i];
             if (a.p1.empty()) continue;
-            if (!matchesPracticeFilter_(a, wantPractice)) continue;
+            if (!allowsNoclipStatus(a.noclipStatus) || !matchesPracticeFilter_(a, wantPractice)) continue;
             float x = lastXOf_(a.p1);
             if (x > bestAnyX || (x == bestAnyX && a.serial > bestAnySerial)) {
                 bestAnyX = x;
@@ -714,11 +666,13 @@ const Attempt* Ghosts::getReplayOwner_(double sessionTime) {
         if (m_replayKind == ReplayKind::BestSingle) {
             if (m_replayOwnerSerial > 0) {
                 m_currentOwner = ensureAttemptLoadedBySerialAndPractice_(m_replayOwnerSerial,false,false);
+                if (m_currentOwner && !allowsNoclipStatus(m_currentOwner->noclipStatus)) m_currentOwner = nullptr;
                 return m_currentOwner;
             }
 
             if (m_compOwnerIdx < attempts.size() &&
-                !attempts[m_compOwnerIdx].practiceAttempt) {
+                !attempts[m_compOwnerIdx].practiceAttempt &&
+                allowsNoclipStatus(attempts[m_compOwnerIdx].noclipStatus)) {
                 m_replayOwnerSerial = attempts[m_compOwnerIdx].serial;
                 m_currentOwner = &attempts[m_compOwnerIdx];
                 return m_currentOwner;
@@ -832,6 +786,10 @@ void Ghosts::updateGhostForAttempt_(Attempt& a, float px, float px2, size_t ai,
                 // EOL freeze check
                 if ((atLastFrame || atEndTime) && !isP2) {
                     eolFrozen = true;
+                    a.frozenAtTime = ghostTime;
+                    if (!a.primedP2 && a.hadDual && !a.p2.empty()) {
+                        a.i2 = a.d2 = idxForTime(a.acc2Time, a.p2, ghostTime);
+                    }
 
                     if (completedLevel) {
                         a.eolFrozenP1 = true;
@@ -1500,7 +1458,7 @@ void Ghosts::rebuildGridThreasholdSet_() {
 
             Attempt& a = attempts[attemptIdx];
 
-            if (a.practiceAttempt) continue;
+            if (a.practiceAttempt || !allowsNoclipStatus(a.noclipStatus)) continue;
             if (a.endPercent < m_GhostsPassedPercentThreshold) continue;
             if (!a.preloaded) continue;
 
@@ -1523,6 +1481,7 @@ void Ghosts::rebuildGridPreloadedSet_() {
         for (size_t k = 0; k < m_preloadedIndices.size(); ++k) {
             const size_t attemptIdx = (size_t)m_preloadedIndices[k];
             if (attemptIdx >= attempts.size()) continue;
+            if (!allowsNoclipStatus(attempts[attemptIdx].noclipStatus)) continue;
 
             // Always recompute
             AttemptSpan sp = makeSpan_(attempts[attemptIdx]);
@@ -1610,6 +1569,7 @@ void Ghosts::pushAttempt(Attempt&& a, bool spawnNow) {
         //    buildAccelTime(a.p2, a.acc2Time);
         //}
 
+        a.liveGhostCandidate = a.recordedThisSession;
         const size_t idx = attempts.size();
         const bool canExtendSerialCache = !m_serialCacheDirty;
         if (attempts.size() == attempts.capacity()) invalidateAttemptPointerCaches_();
@@ -1653,6 +1613,7 @@ void Ghosts::clearAllGhostNodes() {
             a.g1 = nullptr;
             a.g2 = nullptr;
             a.preloaded = false;
+            a.liveGhostCandidate = false;
             a.primedP1 = false;
             a.primedP2 = false;
         }

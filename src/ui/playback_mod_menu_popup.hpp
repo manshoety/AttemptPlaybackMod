@@ -34,6 +34,8 @@ private:
         double replayEndTime = 0.0;
         bool completed = false;
         bool playable = false;
+        bool coreUsesNoclip = false;
+        int noclipAttempts = 0;
     };
 
     std::vector<RunInfo> m_allRuns;
@@ -57,6 +59,7 @@ private:
     CCMenuItemSpriteExtra* m_nextBtn = nullptr;
     CCMenuItemSpriteExtra* m_nextEndBtn = nullptr;
     CCMenuItemToggler* m_currentStartToggle = nullptr;
+    CCMenuItemToggler* m_includeNoclipToggle = nullptr;
     cocos2d::CCLabelBMFont* m_currentStartLabel = nullptr;
 
 private:
@@ -71,6 +74,7 @@ private:
     void onToggleRun(cocos2d::CCObject* sender);
     void onToggleAllRuns(cocos2d::CCObject* sender);
     void onToggleCurrentStart(cocos2d::CCObject* sender);
+    void onToggleIncludeNoclip(cocos2d::CCObject* sender);
     void onCycleSort(cocos2d::CCObject* sender);
     void onPrevPage(cocos2d::CCObject* sender);
     void onNextPage(cocos2d::CCObject* sender);
@@ -99,6 +103,7 @@ private:
 
     CCMenuItemSpriteExtra* m_loadBtn = nullptr;
     CCMenuItemSpriteExtra* m_maxBtn = nullptr;
+    CCMenuItemToggler* m_includeNoclipToggle = nullptr;
 
     int  m_totalAttempts = 0;
     int  m_lastClampedValue = -1;
@@ -112,6 +117,7 @@ private:
 private:
     void onPressLoad(cocos2d::CCObject*);
     void onPressMax(cocos2d::CCObject*);
+    void onToggleIncludeNoclip(cocos2d::CCObject*);
 
     int  sanitizeParseClamp_();
     void refreshInfoLabels_(int clampedN);
@@ -141,6 +147,8 @@ private:
     CCMenuItemToggler* m_tgGhostsExplodeSFX = nullptr;
     CCMenuItemToggler* m_tgBlockRecording = nullptr;
     CCMenuItemToggler* m_tgBlockRecordingOnNoclip = nullptr;
+    CCMenuItemToggler* m_tgIncludeNoclip = nullptr;
+    cocos2d::CCLabelBMFont* m_includeNoclipLabel = nullptr;
     CCMenuItemToggler* m_tgReplayPreventCompletion    = nullptr;
 
     Slider* m_opacitySlider = nullptr;
@@ -176,6 +184,7 @@ private:
     void onToggleGhostsExplodeSFX(cocos2d::CCObject*);
     void onToggleBlockRecording(cocos2d::CCObject*);
     void onToggleBlockRecordingOnNoclip(cocos2d::CCObject*);
+    void onToggleIncludeNoclip(cocos2d::CCObject*);
     void onToggleReplayPreventCompletion(cocos2d::CCObject*);
     void onSelectGhostColor(cocos2d::CCObject*);
     void onOpenColorSelector(cocos2d::CCObject*);

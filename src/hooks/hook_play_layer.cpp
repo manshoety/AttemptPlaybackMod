@@ -55,6 +55,7 @@ class $modify(PLHook, PlayLayer) {
         if (Ghosts::I().isAttachedPlayLayer(this)) {
             Ghosts::I().onReset();
             Ghosts::I().setResetting(false);
+            Ghosts::I().flushDueAutosave();
         }
     }
     // Someone crashed here? Who knows why.

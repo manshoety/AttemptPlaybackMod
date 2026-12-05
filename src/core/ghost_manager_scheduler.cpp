@@ -48,16 +48,25 @@ void Ghosts::buildGhostThatPassedPercentSerialList() {
     }
 
 bool Ghosts::isOwnerGhost_(size_t ai, Attempt const& a) const {
-        if (!botActive) return false;
-        
-        if (a.serial == m_activeOwnerSerial)
-            return true;
-        
-        if (!m_useCheckpointsRoute && ai == m_compOwnerIdx)
-            return true;
-        
-        return false;
-    }
+    if (!botActive) return false; 
+    if (a.serial == m_activeOwnerSerial) return true; 
+    if (!m_useCheckpointsRoute && ai == m_compOwnerIdx) return true; 
+    return false;
+}
+
+void Ghosts::setIncludeNoclip(bool on, bool configuringBestPreload) {
+    const bool configuring = configuringBestPreload && botActive &&
+        m_replayKind == ReplayKind::BestSingle && m_replayOwnerSerial <= 0;
+    if (m_includeNoclip == on || m_preloadActive || ((playback || botActive) && !configuring)) return;
+    m_includeNoclip = on;
+    Mod::get()->setSavedValue("include-noclip", on);
+    cancelPreloadAttempts(true);
+    invalidateAttemptCounts();
+    rebuildGridPreloadedSet_();
+    rebuildGridThreasholdSet_();
+}
+
+
 
 void Ghosts::rebuildAttemptCountsIfNeeded() {
         if (!m_attemptCountsDirty) return;
@@ -91,7 +100,7 @@ void Ghosts::rebuildAttemptCountsIfNeeded() {
             for (size_t i = 0; i < attempts.size(); ++i) {
                 Attempt& a = attempts[i];
 
-                if (!a.practiceAttempt) continue;
+                if (!a.practiceAttempt || !allowsNoclipStatus(a.noclipStatus)) continue;
                 if (m_practiceSerialSet.find(a.serial) == m_practiceSerialSet.end()) continue;
 
                 const bool hasSpawnableData = !a.p1.empty() || (a.hadDual && !a.p2.empty());
@@ -105,7 +114,7 @@ void Ghosts::rebuildAttemptCountsIfNeeded() {
             for (const auto& entry : m_attemptCatalog) {
                 if (loadedSeen.find(attemptIdentityKey_(entry.serial, entry.practiceAttempt)) != loadedSeen.end()) continue;
 
-                if (!entry.practiceAttempt) continue;
+                if (!entry.practiceAttempt || !allowsNoclipStatus(entry.noclipStatus)) continue;
                 if (m_practiceSerialSet.find(entry.serial) == m_practiceSerialSet.end()) continue;
                 if (entry.p1Count <= 0) continue;
 
@@ -118,7 +127,7 @@ void Ghosts::rebuildAttemptCountsIfNeeded() {
         }
         else {
             auto loadedMatchesNormalReplayFilter = [&](const Attempt& a) -> bool {
-                if (a.practiceAttempt) return false;
+                if (a.practiceAttempt || !allowsNoclipStatus(a.noclipStatus)) return false;
                 if (!matchesStartPositionFilter_(a)) return false;
 
                 const bool hasSpawnableData = !a.p1.empty() || (a.hadDual && !a.p2.empty());
@@ -133,7 +142,7 @@ void Ghosts::rebuildAttemptCountsIfNeeded() {
             };
 
             auto catalogMatchesNormalReplayFilter = [&](const APXAttemptDiskInfo& entry) -> bool {
-                if (entry.practiceAttempt) return false;
+                if (entry.practiceAttempt || !allowsNoclipStatus(entry.noclipStatus)) return false;
                 if (!matchesStartPositionFilterCatalogEntry_(entry)) return false;
                 if (entry.p1Count <= 0) return false;
 

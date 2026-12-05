@@ -544,8 +544,12 @@ struct PracticePath {
 };
 
 // Stuff to avoid loading all attempts into memory, and instead have small thingy preloading can search through and select from yippie RAM saved
+enum class NoclipStatus : uint8_t { Unknown, NotDetected, Detected };
+
 struct APXAttemptDiskInfo {
     int serial = -1;
+    NoclipStatus noclipStatus = NoclipStatus::Unknown;
+    bool speedhackDetected = false;
 
     float startPercent = 0.f;
     float endPercent = 0.f;
@@ -713,6 +717,8 @@ struct XBatchGrid {
 };
 
 struct Attempt {
+    NoclipStatus noclipStatus = NoclipStatus::Unknown;
+    bool speedhackDetected = false;
     std::vector<Frame> p1;
     std::vector<Frame> p2;
     bool hadDual = false;
@@ -725,6 +731,7 @@ struct Attempt {
     bool p1Visible = false;
     bool p2Visible = false;
     bool preloaded = false;
+    bool liveGhostCandidate = false; // Recorded while ghost playback was enabled
     bool m_isPlatformer = false;
     uint64_t seed = 0;
 
@@ -780,6 +787,7 @@ struct Attempt {
     bool primedP2 = false;
     bool eolFrozenP1 = false;
     bool eolFrozenP2 = false;
+    double frozenAtTime = 0.0;
     FrameAccelTime acc1Time;
     FrameAccelTime acc2Time;
     float startY = 0.f;
@@ -787,6 +795,7 @@ struct Attempt {
     void resetPlayback() {
         i1 = i2 = d1 = d2 = 0;
         eolFrozenP1 = eolFrozenP2 = false;
+        frozenAtTime = 0.0;
         primedP1 = primedP2 = false;
         previouslyHolding1 = previouslyHolding2 = false;
         previouslyHoldingL1 = previouslyHoldingL2 = false;

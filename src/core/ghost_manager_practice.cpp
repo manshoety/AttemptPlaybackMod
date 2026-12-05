@@ -526,6 +526,27 @@ void Ghosts::appendPracticeSessionFrom_(
         }
     }
 
+bool Ghosts::practiceSessionAllowsPlayback(PracticeSession const& session) const {
+    return practiceSessionAllowsPlayback(session, m_includeNoclip);
+}
+
+bool Ghosts::practiceSessionAllowsPlayback(PracticeSession const& session, bool includeNoclip) const {
+    if (session.segments.empty()) return false;
+    const auto allowed = [includeNoclip](NoclipStatus status) {
+        return includeNoclip || status != NoclipStatus::Detected;
+    };
+    for (auto const& seg : session.segments) {
+        const size_t idx = findLoadedAttemptIndexBySerialAndPractice_(seg.ownerSerial, true);
+        if (idx != SIZE_MAX && !attempts[idx].p1.empty()) {
+            if (!allowed(attempts[idx].noclipStatus)) return false;
+        } else {
+            auto const* entry = findCatalogEntryBySerialAndPractice_(seg.ownerSerial, true);
+            if (!entry || !entry->p1Count || !allowed(entry->noclipStatus)) return false;
+        }
+    }
+    return true;
+}
+
 bool Ghosts::buildSelectedPracticeReplayRoute_() {
         m_checkpointMgr.clearReplayOverrideSegments();
         m_practiceReplayRouteStartSessionId = 0;
@@ -535,11 +556,11 @@ bool Ghosts::buildSelectedPracticeReplayRoute_() {
  
          for (auto const& session : m_checkpointMgr.getPath().sessions) {
             if (!m_requestedPracticeSessionIds.contains(session.sessionId)) continue;
-            if (session.segments.empty()) continue;
+            if (!practiceSessionAllowsPlayback(session)) return false;
             selected.push_back(&session);
         }
 
-        if (selected.empty()) return false;
+        if (selected.empty() || selected.size() != m_requestedPracticeSessionIds.size()) return false;
 
         std::sort(selected.begin(), selected.end(), [](PracticeSession const* a, PracticeSession const* b) {
             const float ax = CheckpointManager::sessionStartX_(*a);
@@ -803,13 +824,17 @@ float Ghosts::practicePreloadTargetStartX_() const {
 
 bool Ghosts::rebuildPracticePreloadSerialSetForCurrentStart_() {
         m_practiceSerialSet.clear();
-
+        size_t reserveCount = 0;
+        
         if (!m_requestedPracticeSessionIds.empty()) {
-            size_t reserveCount = 0;
+            size_t matched = 0;
             for (auto const& session : m_checkpointMgr.getPath().sessions) {
                 if (!m_requestedPracticeSessionIds.contains(session.sessionId)) continue;
+                if (!practiceSessionAllowsPlayback(session)) return false;
+                ++matched;
                 reserveCount += session.allAttemptSerials.size() + session.segments.size();
             }
+            if (matched != m_requestedPracticeSessionIds.size()) return false;
             m_practiceSerialSet.reserve(reserveCount);
 
             for (auto const& session : m_checkpointMgr.getPath().sessions) {
@@ -833,7 +858,8 @@ bool Ghosts::rebuildPracticePreloadSerialSetForCurrentStart_() {
         }
 
         const int selectedSession =
-            m_checkpointMgr.selectBestSessionForStartX_RankByTime(targetX, kReplayStartTolerance);
+            m_checkpointMgr.selectBestSessionForStartX_RankByTime(targetX, kReplayStartTolerance,
+                [this](auto const& s) { return practiceSessionAllowsPlayback(s); });
 
         if (selectedSession <= 0 || m_checkpointMgr.noValidSessionForStartX()) {
             log::warn("[Practice preload] no valid session for targetX={} xTol={}", targetX, kReplayStartTolerance);
@@ -841,7 +867,8 @@ bool Ghosts::rebuildPracticePreloadSerialSetForCurrentStart_() {
         }
 
         const auto serials =
-            m_checkpointMgr.getPracticeSerialsMatchingStartX_AllSessions(targetX, static_cast<int>(kReplayStartTolerance));
+            m_checkpointMgr.getPracticeSerialsMatchingStartX_AllSessions(targetX, static_cast<int>(kReplayStartTolerance),
+                [this](auto const& s) { return practiceSessionAllowsPlayback(s); });
 
         m_practiceSerialSet.reserve(serials.size());
 

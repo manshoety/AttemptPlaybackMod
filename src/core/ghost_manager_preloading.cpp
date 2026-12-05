@@ -329,6 +329,20 @@ void Ghosts::preloadStep(int maxPerTick) {
             // never re-decode/re-prepare an attempt already present in the selected set
             const size_t cachedIdx = findLoadedAttemptIndexBySerialFiltered_(serial, wantPractice);
             if (cachedIdx != SIZE_MAX && cachedIdx < attempts.size() &&
+                !allowsNoclipStatus(attempts[cachedIdx].noclipStatus)) {
+                ++m_preloadCursor;
+                continue;
+            }
+            if (cachedIdx == SIZE_MAX) {
+                const auto* entry = wantPractice.has_value()
+                    ? findCatalogEntryBySerialAndPractice_(serial, *wantPractice)
+                    : findCatalogEntryBySerial_(serial);
+                if (entry && !allowsNoclipStatus(entry->noclipStatus)) {
+                    ++m_preloadCursor;
+                    continue;
+                }
+            }
+            if (cachedIdx != SIZE_MAX && cachedIdx < attempts.size() &&
                 attempts[cachedIdx].preloaded && m_preloadedSet.count(cachedIdx) != 0) {
                 ++m_preloadCursor;
                 continue;
@@ -338,7 +352,7 @@ void Ghosts::preloadStep(int maxPerTick) {
             }
             Attempt* loaded = ensureAttemptLoadedBySerialFiltered_(
                 serial, wantPractice, false, batchAPX.is_open() ? &batchAPX : nullptr);
-            if (!loaded) {
+            if (!loaded || !allowsNoclipStatus(loaded->noclipStatus)) {
                 ++m_preloadCursor;
                 continue;
             }
@@ -482,6 +496,7 @@ void Ghosts::resetAttemptPreloadState_(Attempt& a, int idx) {
         if (a.g2) a.setP2Visible(false, true);
 
         a.preloaded = false;
+        a.liveGhostCandidate = false;
 
         a.resetPlayback();
 
@@ -541,22 +556,29 @@ void Ghosts::cancelPreloadAttempts(bool ignoreStopPlayback) {
         }
     }
 
-bool Ghosts::hasAnyReplayDataForCurrentLevel(ReplayKind kind) {
+bool Ghosts::hasAnyReplayDataForCurrentLevel(ReplayKind kind, bool ignoreNoclipFilter) {
         const bool wantPractice = (kind == ReplayKind::PracticeComposite);
 
         if (hasCurrentPersistenceTarget_()) {
             scanAttemptCatalogForLevel_(m_levelIDOnAttach);
         }
+        if (wantPractice) {
+            auto const& sessions = m_attemptCatalogPracticePath.sessions;
+            return std::any_of(sessions.begin(), sessions.end(), [this, ignoreNoclipFilter](auto const& s) {
+                return practiceSessionAllowsPlayback(s, ignoreNoclipFilter || m_includeNoclip) && (m_requestedPracticeSessionIds.empty() ||
+                    m_requestedPracticeSessionIds.contains(s.sessionId));
+            });
+        }
 
         for (auto const& a : attempts) {
-            if (a.practiceAttempt != wantPractice) continue;
+            if (a.practiceAttempt != wantPractice || (!ignoreNoclipFilter && !allowsNoclipStatus(a.noclipStatus))) continue;
 
             const bool hasData = !a.p1.empty() || (a.hadDual && !a.p2.empty());
             if (hasData) return true;
         }
 
         for (auto const& entry : m_attemptCatalog) {
-            if (entry.practiceAttempt != wantPractice) continue;
+            if (entry.practiceAttempt != wantPractice || (!ignoreNoclipFilter && !allowsNoclipStatus(entry.noclipStatus))) continue;
 
             if (entry.p1Count > 0 || entry.p2Count > 0) {
                 return true;

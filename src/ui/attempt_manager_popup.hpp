@@ -48,11 +48,18 @@ private:
         Group = 1,
     };
 
+    enum class NoclipFilter { All, OnlyNoclip, NonNoclip, Unknown };
+    NoclipFilter m_noclipFilter = NoclipFilter::All;
+    bool matchesNoclipFilter_(NoclipStatus status) const;
+    const char* noclipFilterText_() const;
+    void onCycleNoclipFilter(cocos2d::CCObject*);
+
     struct RowSlot {
         cocos2d::extension::CCScale9Sprite* bg = nullptr;
         cocos2d::CCLabelBMFont* startLabel = nullptr;
         cocos2d::CCLabelBMFont* endLabel = nullptr;
         cocos2d::CCLabelBMFont* durationLabel = nullptr;
+        cocos2d::CCLabelBMFont* noclipLabel = nullptr;
         CCMenuItemToggler* checkbox = nullptr;
         CCMenuItemSpriteExtra* trash = nullptr;
         CCMenuItemSpriteExtra* info = nullptr;
@@ -87,6 +94,8 @@ private:
         float bestEndPercent = 0.f;
         int totalAttempts = 0;
         int replayPathAttempts = 0;
+        int replayPathNoclip = 0;
+        int replayPathUnknown = 0;
         int deletableAttempts = 0;
         bool completed = false;
         std::vector<int> allSerials;
@@ -292,7 +301,6 @@ private:
 
     bool deleteAttemptBySerial_(int serial);
     bool deleteSelectedAttempts_();
-    bool deleteAttemptsByPercentRange_(float minPercent, float maxPercent);
     bool deleteAllAttempts_();
     bool deleteNormalRun_(int groupId);
     bool deletePracticeSession_(int sessionId);

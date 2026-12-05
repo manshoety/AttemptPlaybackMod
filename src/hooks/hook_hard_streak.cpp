@@ -17,7 +17,7 @@ class $modify(HardStreakHook, HardStreak) {
         auto& G = Ghosts::I();
 
         if (G.shouldOwnWaveTrailDuringPlayback() && !G.isAllowingWavePointAdding()) {
-            if (auto* pl = G.getPlayLayer(); pl && G.shouldHandlePlayLayer(pl)) {
+            if (auto* pl = G.getPlayLayer(); pl && G.isModEnabledForPlayLayer(pl)) {
                 auto* p1 = pl->m_player1;
                 auto* p2 = pl->m_player2;
                 if ((p1 && p1->m_isDart && this == p1->m_waveTrail) ||
@@ -51,10 +51,9 @@ class $modify(HardStreakHook, HardStreak) {
         if (
             G.allowWaveHook() &&
             !G.skipHardStreakCheck() &&
-            !LevelEditorLayer::get() &&
-            G.hasModAttachedToLevel()
+            !LevelEditorLayer::get()
         ) {
-            if (auto* pl = G.getPlayLayer(); pl && G.shouldHandlePlayLayer(pl)) {
+            if (auto* pl = G.getPlayLayer(); pl && G.isModEnabledForPlayLayer(pl)) {
                 if (pl->m_player1 && this == pl->m_player1->m_waveTrail) {
                     G.markWavePointThisFrameP1();
                 }

@@ -142,12 +142,6 @@ void AttemptManagerPopup::loadAttemptsFromRuntime_() {
     buildPracticeSessions_();
     applyCurrentFilter_();
 
-    for (auto it = m_selectedSerials.begin(); it != m_selectedSerials.end();) {
-        const int serial = *it;
-        if (!findAnyAttempt_(serial)) it = m_selectedSerials.erase(it);
-        else ++it;
-    }
-
     applySort_();
 
     if (!findAttempt_(m_selectedSerial)) {

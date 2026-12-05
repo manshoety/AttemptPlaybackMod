@@ -625,7 +625,7 @@ void Ghosts::syncGhostMirrorEndpointState_(int side) {
 float Ghosts::mirrorFlipT_() const {
         if (!m_gl) return 0.f;
 
-        float t = static_cast<float>(m_gl->m_gameState.m_levelFlipping);
+        float t = static_cast<float>(m_gl->m_gameState.m_levelFlipProgress);
         if (!std::isfinite(t)) return 0.f;
 
         return std::clamp(t, 0.f, 1.f);

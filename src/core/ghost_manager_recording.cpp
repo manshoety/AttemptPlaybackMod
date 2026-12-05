@@ -2,16 +2,17 @@
 #include "geode6_binding_compat.hpp"
 
 void Ghosts::endPlayerDestroyedCheck(bool playerDied) {
-        if (shouldIgnoreNoclipDetection_()) {
-            isNoclipDetected = false;
-            setFalseIfPlayerWasDestroyedCheck = false;
-            return;
-        }
-
-         if (!isNoclipDetected) {
-             if (setFalseIfPlayerWasDestroyedCheck) isNoclipDetected = !playerDied;
-         }
+    finishRecordedNoclipCheck_(playerDied);
+    if (shouldIgnoreNoclipDetection_()) {
+        isNoclipDetected = false;
+        setFalseIfPlayerWasDestroyedCheck = false;
+        return;
     }
+
+    if (!isNoclipDetected) {
+        if (setFalseIfPlayerWasDestroyedCheck) isNoclipDetected = !playerDied;
+    }
+}
 
 float Ghosts::getAccuratePercentForX(float x, float fallbackPercent) const {
         const float fallback = std::clamp(fallbackPercent, 0.f, 100.f);
@@ -23,9 +24,8 @@ float Ghosts::getAccuratePercentForX(float x, float fallbackPercent) const {
         return std::clamp((x / endX) * 100.f, 0.f, 100.f);
     }
 
-bool Ghosts::removeReverseOrDuplicateFrames(std::vector<Frame>& frames, double t) {
+bool Ghosts::removeReverseOrDuplicateFrames(std::vector<Frame>& frames, uint32_t tick) {
         // Compare the stored clock ticks
-        const uint32_t tick = runtimeQuantTimeQ_(t);
         while (!frames.empty() && tick < frames.back().t.q) {
             frames.pop_back();
         }
@@ -64,11 +64,12 @@ void Ghosts::recordCurrentFrame_(bool isPlayer1) {
         // log::info("p1Hold: {}", p1Hold);
         
         if (m_pl->m_player1 && isPlayer1) {
-            if (!removeReverseOrDuplicateFrames(m_current.p1, absoluteTime)) return;
+            const uint32_t tick = runtimeQuantTimeQ_(absoluteTime);
+            if (!removeReverseOrDuplicateFrames(m_current.p1, tick)) return;
 
             auto* p1 = m_pl->m_player1;
             Frame f;
-            f.t = absoluteTime;
+            f.t.q = tick;
             cocos2d::CCPoint pos = p1->getPosition();
             f.x = pos.x;
             f.y = pos.y;
@@ -111,11 +112,12 @@ void Ghosts::recordCurrentFrame_(bool isPlayer1) {
         }
         
         if (m_pl->m_player2 && m_prevHadP2 && !isPlayer1) {
-            if (!removeReverseOrDuplicateFrames(m_current.p2, absoluteTime)) return;
+            const uint32_t tick = runtimeQuantTimeQ_(absoluteTime);
+            if (!removeReverseOrDuplicateFrames(m_current.p2, tick)) return;
             m_current.hadDual = true;
             auto* p2 = m_pl->m_player2;
             Frame f;
-            f.t = absoluteTime;
+            f.t.q = tick;
             cocos2d::CCPoint pos = p2->getPosition();
             f.x = pos.x;
             f.y = pos.y;
@@ -235,9 +237,33 @@ void Ghosts::seedInitialAttemptFrame_(bool midAttempt) {
         }
     }
 
+void Ghosts::sampleRecordingSpeed(GJBaseGameLayer* layer) {
+    if (!m_pl || static_cast<GJBaseGameLayer*>(m_pl) != layer) return;
+    if (!shouldHandlePlayLayer(m_pl) || !recording || recordingBlocked ||
+        botActive || m_runUsedBot || resetting || m_is_quitting || m_justDied ||
+        isPreloadingAttempts() || block_attempt_push_on_recording_start ||
+        !m_current.recordedThisSession || m_current.serial <= 0 ||
+        (m_pl->m_isPracticeMode && !recordInPractice) ||
+        !m_pl->m_started || m_pl->m_resumeTimer > 0 || m_pl->m_isPaused ||
+        !m_pl->m_player1 || m_pl->m_playerDied || m_pl->m_player1->m_isDead ||
+        m_pl->m_levelEndAnimationStarted || shouldIgnoreNoclipDetection_()) {
+        resetRecordingSpeedTiming();
+        return;
+    }
+    if (m_current.speedhackDetected) return;
+
+    if (m_recordingSpeed.observe(m_current.serial, m_pl->m_timePlayed,
+            attemptplayback::RecordingSpeedDetector::Clock::now())) {
+        m_current.speedhackDetected = true;
+        log::debug("[APX] speedhack timing deviation detected serial={}", m_current.serial);
+    }
+}
+
 void Ghosts::startNewAttempt(bool midAttempt) {
+        resetRecordingSpeedTiming();
         m_current = Attempt{};
         m_currentDidNoclip = false;
+        m_recordedNoclipCheckSerial = -1;
         if (m_nextAttemptSerial <= 0 || m_nextAttemptSerial >= std::numeric_limits<int>::max()) {
             log::error("[Practice save] attempt serial space exhausted; recording stopped");
             recording = false;
@@ -289,6 +315,7 @@ void Ghosts::startNewAttempt(bool midAttempt) {
             m_current.startPercent = m_current.practiceAttempt
                 ? getAccuratePercentForX(startX, m_pl->getCurrentPercent())
                 : m_pl->getCurrentPercent();
+                if (!std::isfinite(m_current.startPercent)) m_current.startPercent = 0.f;
         } else {
             m_current.startPercent = 0;
         }

@@ -10,6 +10,15 @@ void AttemptManagerPopup::onTabButton(CCObject* sender) {
     setTab_(tab);
 }
 
+void AttemptManagerPopup::onCycleNoclipFilter(CCObject*) {
+    if (m_uiTransitioning || m_rebuildQueued || m_confirmOpen || m_destructiveActionBusy) return;
+    m_noclipFilter = static_cast<NoclipFilter>((static_cast<int>(m_noclipFilter) + 1) % 4);
+    m_selectedSerials.clear();
+    m_selectedSerial = -1;
+    m_page = 0;
+    rebuildManagePageForViewChange_();
+}
+
 void AttemptManagerPopup::onSortRecent(CCObject*) {
     setSortMode_(SortMode::Recent);
 }
@@ -51,7 +60,7 @@ void AttemptManagerPopup::onToggleAttemptSelected(CCObject* sender) {
     if (!node) return;
 
     const int serial = node->getTag();
-    if (serial <= 0) return;
+    if (serial <= 0 || !findAttempt_(serial)) return;
     if (isPracticeAttemptsView_() && serialInSelectedPracticeReplayPath_(serial)) return;
 
     if (m_selectedSerials.count(serial)) {
