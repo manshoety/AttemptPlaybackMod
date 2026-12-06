@@ -1,4 +1,6 @@
 #include "ghost_manager.hpp"
+#include "apx_repair.hpp"
+#include <Geode/utils/cocos.hpp>
 #include <chrono>
 #include <climits>
 
@@ -788,6 +790,46 @@ void Ghosts::reportStorageError_(std::string const& code, std::string const& det
         m_storageErrorShown = true;
         const auto message = fmt::format("{}: {}\nLevel: {}\nPlease send the Geode log and APX file to me (manshoety) using the discord linked on the mod page. Unsaved attempts may be lost if you leave the level.",
             code, detail, m_levelIDOnAttach);
+        const auto generation = ++m_storageRecoveryGeneration;
+        const bool offerRecovery = m_persistenceReadFailed && (code == "APX-LOAD" || code == "APX-MIGRATE");
+        if (offerRecovery) {
+            auto* layer = m_pl;
+            Loader::get()->queueInMainThread([this, message, path, layer, generation] {
+                auto stillCurrent = [this, path, layer, generation] {
+                    return generation == m_storageRecoveryGeneration && m_storageErrorShown &&
+                        m_persistenceReadFailed && isAttachedPlayLayer(layer) &&
+                        fileForLevel_(m_levelIDOnAttach) == path;
+                };
+                if (!stillCurrent()) return;
+                createQuickPopup("Attempt Playback Storage Error",
+                    message + "\n\nBack up the old recording and start fresh? This restarts the level and discards unsaved attempts. Cancel leaves the file unchanged.",
+                    "Cancel", "Backup & Reset", [this, path, stillCurrent](FLAlertLayer*, bool confirmed) {
+                        if (!confirmed || !stillCurrent() || m_isSaving) return;
+                        std::filesystem::path backup;
+                        std::string error;
+                        if (!backupAPXFile(path, backup, error)) {
+                            log::error("[APX recovery] Backup failed: {}", error);
+                            FLAlertLayer::create("Backup Failed", error + "\nOriginal recording left unchanged. No reset performed.", "OK")->show();
+                            return;
+                        }
+                        log::info("[APX recovery] Original backup: {}", attemptplayback::pathcompat::toUtf8(backup));
+                        auto index = path;
+                        index += ".idx";
+                        std::error_code ec;
+                        std::filesystem::remove(index, ec);
+                        cancelPreloadAttempts(true);
+                        const int previousSerial = m_nextAttemptSerial;
+                        m_nextAttemptSerial = 1;
+                        if (!deleteCurrentLevelSaveFile()) {
+                            m_nextAttemptSerial = previousSerial;
+                            FLAlertLayer::create("Reset Failed", "Could not reset the recording. Your backup was preserved.", "OK")->show();
+                            return;
+                        }
+                        FLAlertLayer::create("Recording Reset", "The old recording was backed up. New attempts can now be saved.", "OK")->show();
+                    });
+            });
+            return;
+        }
         Loader::get()->queueInMainThread([message] {
             FLAlertLayer::create("Attempt Playback Storage Error", message, "OK")->show();
         });
@@ -885,7 +927,12 @@ int Ghosts::loadFromDisk_(int levelID, LoadFilter const& flt) {
             Attempt a;
             if (!loadAPXAttemptByCatalogEntry(in, entry, a)) {
                 m_persistenceReadFailed = true;
-                reportStorageError_("APX-LOAD", fmt::format("Could not read attempt {}.", entry.serial));
+                m_storageErrorShown = false;
+                auto index = fileForLevel_(levelID);
+                index += ".idx";
+                std::error_code ec;
+                std::filesystem::remove(index, ec);
+                reportStorageError_("APX-LOAD", fmt::format("Could not read attempt {}. Reopen the level to retry automatic repair.", entry.serial));
                 break;
             }
             m_loadedAttemptKeys.insert(key);
@@ -1133,6 +1180,7 @@ void Ghosts::clearAttemptCatalog_() {
     }
 
 bool Ghosts::scanAttemptCatalogForLevel_(int levelID) {
+    if (m_persistenceReadFailed) return false; // Don't repeatedly repair a failed file during gameplay
     if (m_attemptCatalogScanned &&
         m_attemptCatalogLevelID == levelID &&
         m_attemptCatalogCustomSaveId == m_customSaveId) {
@@ -1144,9 +1192,26 @@ bool Ghosts::scanAttemptCatalogForLevel_(int levelID) {
     const auto path = fileForLevel_(levelID);
     APXCatalogScanResult scan{};
     if (!scanAPXFileCatalog(path, scan)) {
-        m_persistenceReadFailed = true;
-        reportStorageError_("APX-LOAD", "Recording catalog could not be read. Original file left unchanged.");
-        return false;
+        std::string detail;
+        bool recovered = false;
+        // Rewrite before loading/recording attempts
+        if (!m_preloadActive && !botActive && !playback && !m_isSaving &&
+            attempts.empty() && m_current.p1.empty() && m_current.p2.empty() && !hasPendingSaves_()) {
+            scan = APXCatalogScanResult{};
+            if (repairAPXFile(path, detail)) {
+                log::info("[APX recovery] {}", detail);
+                recovered = scanAPXFileCatalog(path, scan);
+                if (!recovered) detail = "Repaired file could not be reopened. Original backup preserved.";
+            }
+        } else {
+            detail = "Automatic repair is deferred until the level is reopened, to protect active attempts.";
+        }
+        if (!recovered) {
+            m_persistenceReadFailed = true;
+            m_storageErrorShown = false;
+            reportStorageError_("APX-LOAD", "Recording catalog could not be read. " + detail);
+            return false;
+        }
     }
 
     if (scan.loadedLegacy || scan.sawLegacyAttemptChunks) {
@@ -1155,6 +1220,7 @@ bool Ghosts::scanAttemptCatalogForLevel_(int levelID) {
         if (!loadAPXFileWithMigration(path, legacyAttempts, legacyPath) ||
             !scanAPXFileCatalog(path, scan) || scan.loadedLegacy || scan.sawLegacyAttemptChunks) {
             m_persistenceReadFailed = true;
+            m_storageErrorShown = false;
             reportStorageError_("APX-MIGRATE", "Could not convert the old recording. Please send the original file.");
             return false;
         }
@@ -1317,6 +1383,13 @@ Attempt* Ghosts::ensureAttemptLoadedBySerialFiltered_(int serial, std::optional<
             std::chrono::steady_clock::now() - decodeStart).count());
         if (!decoded) {
             ++m_lazyLoadFailures;
+            m_persistenceReadFailed = true;
+            m_storageErrorShown = false;
+            auto index = path;
+            index += ".idx";
+            std::error_code ec;
+            std::filesystem::remove(index, ec);
+            reportStorageError_("APX-LOAD", fmt::format("Could not read attempt {}. Reopen the level to retry automatic repair.", serial));
             return nullptr;
         }
         if (loaded.serial != entry->serial || loaded.practiceAttempt != entry->practiceAttempt) {

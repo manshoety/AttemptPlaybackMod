@@ -1,3 +1,5 @@
+# v1.6.0-beta.10
+- Better auto save repair
 # v1.6.0-beta.9
 CHANGES:
 - Did a bunch of nonsense to make the mod give you basically no delay even on insanely high fps frame perfects (like king von)

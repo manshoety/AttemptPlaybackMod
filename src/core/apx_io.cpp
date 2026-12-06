@@ -350,6 +350,38 @@ static bool readCompactRecord_(apxio::Reader& source, uint32_t size,
     return true;
 }
 
+// Used after a catalog load fails
+bool readAPXRepairAttempt(apxio::Reader& in, uint32_t size, APXAttemptDiskInfo& entry, bool& discard) {
+    discard = false;
+    constexpr size_t singleFrameSize = sizeof(APXMetaCompactPrefix_) + sizeof(APXMetaCompactV2Tail_) +
+        2 * sizeof(APXTrackHeaderCompact) + 1 + sizeof(APXFrameKeyCompact);
+    if (size == singleFrameSize) {
+        const auto start = in.tellg();
+        std::array<uint8_t, singleFrameSize> bytes{};
+        in.read(reinterpret_cast<char*>(bytes.data()), bytes.size());
+        if (!in) return false;
+        APXMetaCompactPrefix_ prefix{};
+        std::memcpy(&prefix, bytes.data(), sizeof(prefix));
+        if (std::isnan(prefix.startPercent) && prefix.streamVersion == kAPXCompactAttemptVersion_V2 &&
+            !(prefix.flags & 7u) && prefix.p1Count == 1 && prefix.p2Count == 0 &&
+            prefix.startX == 0.f && prefix.startY == 0.f && prefix.endPercent == 0.f) {
+            prefix.startPercent = 0.f;
+            std::memcpy(bytes.data(), &prefix, sizeof(prefix));
+            apxio::Reader memory{std::span<const uint8_t>(bytes)};
+            Attempt decoded{};
+            bool legacy = false;
+            if (!readCompactRecord_(memory, size, entry, &decoded, &legacy) || legacy ||
+                decoded.p1.size() != 1 || decoded.p1.front().x.q != 0 || decoded.p1.front().y.q != 0) return false;
+            discard = true;
+            return true;
+        }
+        in.seekg(start);
+        if (!in) return false;
+    }
+    bool legacy = false;
+    return readCompactRecord_(in, size, entry, nullptr, &legacy) && !legacy;
+}
+
 static std::vector<uint8_t> encodeTrackCompact_(std::vector<Frame> const& frames) {
     std::vector<uint8_t> out;
     if (frames.empty()) return out;
@@ -1200,14 +1232,15 @@ static bool deserializeAPXCatalogIndex_(
 
 bool scanAPXFileCatalog(
     std::filesystem::path const& path,
-    APXCatalogScanResult& out
+    APXCatalogScanResult& out,
+    bool useCache
 ) {
     out = APXCatalogScanResult{};
     if (path.empty()) return false;
 
     const auto scanStart = std::chrono::steady_clock::now();
     std::vector<uint8_t> cachedPayload;
-    if (loadAPXCatalogCache(path, cachedPayload)) {
+    if (useCache && loadAPXCatalogCache(path, cachedPayload)) {
         std::error_code cacheEc;
         const auto apxSize = std::filesystem::file_size(path, cacheEc);
         if (!cacheEc && deserializeAPXCatalogIndex_(cachedPayload, apxSize, out)) {
@@ -1255,7 +1288,7 @@ bool scanAPXFileCatalog(
 
     log::debug("[APX catalog] scanning {} ({} bytes, cache miss)", attemptplayback::pathcompat::toUtf8(path), fsz);
     APXCatalogFileIdentity scanIdentity{};
-    const bool haveScanIdentity = getAPXCatalogFileIdentity(path, scanIdentity);
+    const bool haveScanIdentity = useCache && getAPXCatalogFileIdentity(path, scanIdentity);
 
     apxio::Reader in(path, apxio::Mode::Read);
     if (!in) {

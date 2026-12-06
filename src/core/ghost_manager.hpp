@@ -1343,6 +1343,7 @@ private:
     std::unordered_set<uint64_t> m_loadedAttemptKeys;
 
     bool m_storageErrorShown = false;
+    uint64_t m_storageRecoveryGeneration = 0;
     bool m_persistenceReadFailed = false; // Block automatic writes after an unreadable recording or failed rollback
     uint64_t m_lazyLoadedAttempts = 0;
     uint64_t m_lazyLoadFailures = 0;

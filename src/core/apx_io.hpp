@@ -16,7 +16,8 @@ bool loadAPXFileWithMigration(std::filesystem::path const& path, std::vector<Att
 bool saveAPXFileCurrent(std::filesystem::path const& path, std::vector<Attempt> const& attempts, PracticePath const& practicePath);
 bool replaceAPXFileSafely_(std::filesystem::path const& tmpPath, std::filesystem::path const& finalPath);
 
-bool scanAPXFileCatalog(std::filesystem::path const& path, APXCatalogScanResult& out);
+bool scanAPXFileCatalog(std::filesystem::path const& path, APXCatalogScanResult& out, bool useCache = true);
+bool readAPXRepairAttempt(apxio::Reader& in, uint32_t size, APXAttemptDiskInfo& entry, bool& discard);
 bool loadAPXAttemptByCatalogEntry(
     apxio::Reader& in,
     APXAttemptDiskInfo const& entry,
