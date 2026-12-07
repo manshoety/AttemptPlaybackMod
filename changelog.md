@@ -1,3 +1,10 @@
+# v1.6.0-beta.11
+CHANGES:
+- Include noclip attempts in playback default enabled
+ADDITIONS:
+- Broader corruption repair system
+FIXES:
+- Mobile playback wave trail issue
 # v1.6.0-beta.10
 - Better auto save repair
 # v1.6.0-beta.9

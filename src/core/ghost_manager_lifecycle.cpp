@@ -62,6 +62,7 @@ void Ghosts::setModEnabled(bool on) {
     }
 
 void Ghosts::abandonStoredPlayLayerAttachment() {
+        m_pendingStorageRecovery.reset();
         clearPlayLayerGhostTextLabel();
 
         m_pl = nullptr;
@@ -210,7 +211,7 @@ void Ghosts::attach(PlayLayer* pl) {
         m_useCustomExplodeSounds = mod->getSavedValue<bool>("custom-ghosts-explode-sfx");
         recordingBlocked = mod->getSavedValue<bool>("recording-blocked");
         m_recordingBlockedOnNoclip = mod->getSavedValue<bool>("recording-blocked-on-noclip");
-        m_includeNoclip = mod->getSavedValue<bool>("include-noclip");
+        m_includeNoclip = !mod->hasSavedValue("include-noclip") || mod->getSavedValue<bool>("include-noclip");
 
         //m_useInterpolation = mod->getSavedValue<bool>("interp-enabled");
         m_useInterpolation = false;
@@ -723,6 +724,7 @@ void Ghosts::onQuit() {
         const auto quitStart = std::chrono::steady_clock::now();
         const size_t attemptsAtQuit = attempts.size();
         m_is_quitting = true;
+        m_pendingStorageRecovery.reset();
         g_disableUpdate = false;
         m_justDied = false;
 
@@ -866,6 +868,7 @@ void Ghosts::onQuit() {
         m_checkpointMgr = CheckpointManager{};
         m_persistenceReadFailed = false;
         m_storageErrorShown = false;
+        m_backupRecoveryChecked = false;
         clearAttemptCatalog_();
         m_practiceCompositeOwnerSerial = -1;
         m_activeOwnerSerial = -1;

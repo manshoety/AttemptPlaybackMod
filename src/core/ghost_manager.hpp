@@ -795,6 +795,7 @@ public:
     bool flushPendingSaves_();
     bool hasPendingSaves_() const;
     void reportStorageError_(std::string const& code, std::string const& detail);
+    void pumpStorageRecoveryPopup();
 
     void setUseCheckpointsRoute(bool on) { m_useCheckpointsRoute = on; }
     bool useCheckpointsRoute() const { return m_useCheckpointsRoute; }
@@ -1255,7 +1256,7 @@ private:
     bool recording = true;
     bool recordingBlocked = false;
     bool m_recordingBlockedOnNoclip = false;
-    bool m_includeNoclip = false;
+    bool m_includeNoclip = true;
     bool playback = false;
     bool m_playbackArmed = false;
     bool block_attempt_push_on_recording_start = false;
@@ -1344,6 +1345,15 @@ private:
 
     bool m_storageErrorShown = false;
     uint64_t m_storageRecoveryGeneration = 0;
+    struct PendingStorageRecovery {
+        PlayLayer* layer;
+        uint64_t generation;
+        std::filesystem::path path;
+        std::string message;
+        bool pauseRequested = false;
+        bool pauseObserved = false;
+    };
+    std::optional<PendingStorageRecovery> m_pendingStorageRecovery;
     bool m_persistenceReadFailed = false; // Block automatic writes after an unreadable recording or failed rollback
     uint64_t m_lazyLoadedAttempts = 0;
     uint64_t m_lazyLoadFailures = 0;
@@ -1354,6 +1364,7 @@ private:
     std::unordered_map<uint64_t, size_t> m_attemptCatalogByIdentity;
     int m_attemptCatalogLevelID = 0;
     bool m_attemptCatalogScanned = false;
+    bool m_backupRecoveryChecked = false;
     std::string m_attemptCatalogCustomSaveId;
 
     bool m_allow_platformer = false;

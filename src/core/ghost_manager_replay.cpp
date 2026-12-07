@@ -1245,9 +1245,6 @@ void Ghosts::applyFrameAndClickToPlayerOverRange(bool isP1) {
 
                 const bool isWave = (a.mode == IconType::Wave);
 
-                const bool isMini =
-                    static_cast<float>(a.vehicleSize) < 0.9f;
-
                 const float ix = a.x;
                 const float iy = a.y;
 
@@ -1316,10 +1313,6 @@ void Ghosts::applyFrameAndClickToPlayerOverRange(bool isP1) {
                 syncPlayerSize(p, a.vehicleSize);
 
                 bool addedWavePoint = false;
-                bool addedExplicitWavePoint = false;
-
-                const bool explicitPoint = a.wavePointThisFrame;
-
                 const bool canAddWavePoint =
                     isWave &&
                     p->m_waveTrail &&
@@ -1340,58 +1333,14 @@ void Ghosts::applyFrameAndClickToPlayerOverRange(bool isP1) {
                         ? m_suppressNextExplicitWavePointP1
                         : m_suppressNextExplicitWavePointP2;
 
-                const bool suppressExplicitThisPose =
-                    suppressNextExplicitWavePoint;
-
-                suppressNextExplicitWavePoint = false;
-
-                if (!isWave) {
+                if (!isWave || blockWaveAddPoint) {
                     storedMovementDir = MovementDirection::Flat;
                     explicitWavePointAddedPrevPose = false;
-                }
-
-                bool directionChanged = false;
-
-                const bool prevWasWave =
-                    prev &&
-                    prev->mode == IconType::Wave;
-
-                if (
-                    isWave &&
-                    prevWasWave &&
-                    prevX != ix
-                ) {
-                    MovementDirection movementDir =
-                        MovementDirection::Flat;
-
-                    setMovementDirection(
-                        prevY,
-                        iy,
-                        movementDir
-                    );
-
-                    if (
-                        movementDir !=
-                        MovementDirection::Flat
-                    ) {
-                        directionChanged =
-                            storedMovementDir !=
-                                MovementDirection::Flat &&
-                            movementDir != storedMovementDir;
-
-                        storedMovementDir = movementDir;
-                    }
-                }
-                else if (
-                    isWave &&
-                    !prevWasWave
-                ) {
-                    storedMovementDir =
-                        MovementDirection::Flat;
+                    suppressNextExplicitWavePoint = false;
                 }
 
                 auto tryAddWavePoint =
-                    [&](cocos2d::CCPoint raw) -> bool {
+                    [&](cocos2d::CCPoint raw, bool pointIsMini) -> bool {
                         bool& snapHave =
                             isP1
                                 ? m_haveLastSnappedWavePointP1
@@ -1427,7 +1376,7 @@ void Ghosts::applyFrameAndClickToPlayerOverRange(bool isP1) {
                         auto snapped =
                             snapWavePointSimple_(
                                 raw,
-                                isMini,
+                                pointIsMini,
                                 isP1
                             );
 
@@ -1459,44 +1408,91 @@ void Ghosts::applyFrameAndClickToPlayerOverRange(bool isP1) {
                         return false;
                     };
 
-                if (
-                    canAddWavePoint &&
-                    explicitPoint &&
-                    !suppressExplicitThisPose
-                ) {
-                    m_hasWavePointData = true;
+                // Do wave events independent of click replay setting
+                if (canAddWavePoint && lastPoseIdx != poseI) {
+                    size_t waveStart = poseI;
+                    if (lastPoseIdx != kNoEmitIdx && lastPoseIdx < poseI) {
+                        waveStart = lastPoseIdx + 1;
+                    } else {
+                        storedMovementDir = MovementDirection::Flat;
+                        explicitWavePointAddedPrevPose = false;
+                        suppressNextExplicitWavePoint = false;
+                    }
 
-                    addedExplicitWavePoint =
-                        tryAddWavePoint({
-                            ix,
-                            iy
-                        });
+                    auto continuousWave = [&](size_t i) {
+                        return i > 0 && v[i - 1].mode == IconType::Wave &&
+                            v[i].mode == IconType::Wave &&
+                            v[i - 1].isVisible == v[i].isVisible &&
+                            v[i - 1].t.q < v[i].t.q &&
+                            std::fabs(static_cast<float>(v[i].y) - v[i - 1].y) <=
+                                kWaveTeleportedTolerance;
+                    };
+                    for (size_t i = poseI; i > waveStart; --i) {
+                        if (!continuousWave(i)) {
+                            waveStart = i;
+                            storedMovementDir = MovementDirection::Flat;
+                            explicitWavePointAddedPrevPose = false;
+                            suppressNextExplicitWavePoint = false;
+                            break;
+                        }
+                    }
 
-                    addedWavePoint =
-                        addedExplicitWavePoint;
-                }
+                    for (size_t i = waveStart; i <= poseI; ++i) {
+                        const Frame& wf = v[i];
+                        const bool mini = static_cast<float>(wf.vehicleSize) < 0.9f;
+                        bool directionChanged = false;
+                        bool flatContact = false;
+                        if (continuousWave(i) && v[i - 1].x.q != wf.x.q) {
+                            const Frame& prior = v[i - 1];
+                            MovementDirection dir = MovementDirection::Flat;
+                            setMovementDirection(prior.y, wf.y, dir);
+                            if (dir != MovementDirection::Flat) {
+                                directionChanged = storedMovementDir != MovementDirection::Flat &&
+                                    dir != storedMovementDir;
+                                storedMovementDir = dir;
+                            } else if (continuousWave(i - 1)) {
+                                const Frame& before = v[i - 2];
+                                flatContact = before.x.q != prior.x.q &&
+                                    before.y.q != prior.y.q;
+                            }
+                        } else if (!continuousWave(i)) {
+                            storedMovementDir = MovementDirection::Flat;
+                            explicitWavePointAddedPrevPose = false;
+                            suppressNextExplicitWavePoint = false;
+                        }
 
-                if (
-                    canAddWavePoint &&
-                    directionChanged &&
-                    !addedWavePoint &&
-                    !explicitWavePointAddedPrevPose
-                ) {
-                    m_hasWavePointData = true;
+                        const bool suppressExplicit = suppressNextExplicitWavePoint;
+                        suppressNextExplicitWavePoint = false;
+                        bool addedExplicit = false;
+                        bool addedHere = false;
 
-                    if (
-                        tryAddWavePoint({
-                            prevX,
-                            prevY
-                        })
-                    ) {
-                        addedWavePoint = true;
-                        suppressNextExplicitWavePoint = true;
+                        // Repair missing/misaligned ground or ceiling corner
+                        if (flatContact && !explicitWavePointAddedPrevPose) {
+                            const Frame& prior = v[i - 1];
+                            m_hasWavePointData = true;
+                            addedHere = tryAddWavePoint({prior.x, prior.y},
+                                static_cast<float>(prior.vehicleSize) < 0.9f);
+                        }
+
+                        if (wf.wavePointThisFrame && (!suppressExplicit || flatContact)) {
+                            m_hasWavePointData = true;
+                            addedExplicit = tryAddWavePoint({wf.x, wf.y}, mini);
+                            addedHere |= addedExplicit;
+                        }
+
+                        if (directionChanged && !addedHere && !explicitWavePointAddedPrevPose) {
+                            const Frame& prior = v[i - 1];
+                            m_hasWavePointData = true;
+                            if (tryAddWavePoint({prior.x, prior.y},
+                                static_cast<float>(prior.vehicleSize) < 0.9f)) {
+                                addedHere = true;
+                                suppressNextExplicitWavePoint = true;
+                            }
+                        }
+                        explicitWavePointAddedPrevPose = addedExplicit;
+                        addedWavePoint = addedHere;
                     }
                 }
-
-                explicitWavePointAddedPrevPose =
-                    addedExplicitWavePoint;
 
                 if (canAddWavePoint) {
                     p->m_waveTrail->setVisible(true);
@@ -1613,6 +1609,7 @@ void Ghosts::applyFrameAndClickToPlayerOverRange(bool isP1) {
                 }
 
                 p->setRotation(a.rot);
+                lastPoseIdx = poseI;
 
                 if (m_p2JustSpawned) {
                     m_p2JustSpawned = false;
@@ -1706,8 +1703,6 @@ void Ghosts::applyFrameAndClickToPlayerOverRange(bool isP1) {
             }
             lastEmitIdx = clickEnd;
         }
-
-        lastPoseIdx = endIdx;
     }
 
 void Ghosts::forcePlayerHoldState_(PlayerObject* p, bool holdJump, bool holdL, bool holdR) {

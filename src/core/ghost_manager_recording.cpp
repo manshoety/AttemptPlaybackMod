@@ -43,7 +43,7 @@ void Ghosts::insertWaveStateIntoLastFrame(bool isPlayer1) {
                 return;
             }
 
-            m_current.p1.back().wavePointThisFrame = p1WavePointThisFrame;
+            m_current.p1.back().wavePointThisFrame |= p1WavePointThisFrame;
             p1WavePointThisFrame = false;
             return;
         }
@@ -53,7 +53,7 @@ void Ghosts::insertWaveStateIntoLastFrame(bool isPlayer1) {
             return;
         }
 
-        m_current.p2.back().wavePointThisFrame = p2WavePointThisFrame;
+        m_current.p2.back().wavePointThisFrame |= p2WavePointThisFrame;
         p2WavePointThisFrame = false;
     }
 

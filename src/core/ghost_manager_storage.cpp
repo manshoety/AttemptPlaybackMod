@@ -1,6 +1,10 @@
 #include "ghost_manager.hpp"
 #include "apx_repair.hpp"
 #include <Geode/utils/cocos.hpp>
+#include <Geode/binding/PauseLayer.hpp>
+#include <Geode/cocos/CCDirector.h>
+#include <Geode/cocos/layers_scenes_transitions_nodes/CCScene.h>
+#include <Geode/cocos/layers_scenes_transitions_nodes/CCTransition.h>
 #include <chrono>
 #include <climits>
 
@@ -792,48 +796,130 @@ void Ghosts::reportStorageError_(std::string const& code, std::string const& det
             code, detail, m_levelIDOnAttach);
         const auto generation = ++m_storageRecoveryGeneration;
         const bool offerRecovery = m_persistenceReadFailed && (code == "APX-LOAD" || code == "APX-MIGRATE");
-        if (offerRecovery) {
-            auto* layer = m_pl;
-            Loader::get()->queueInMainThread([this, message, path, layer, generation] {
-                auto stillCurrent = [this, path, layer, generation] {
-                    return generation == m_storageRecoveryGeneration && m_storageErrorShown &&
-                        m_persistenceReadFailed && isAttachedPlayLayer(layer) &&
-                        fileForLevel_(m_levelIDOnAttach) == path;
-                };
-                if (!stillCurrent()) return;
-                createQuickPopup("Attempt Playback Storage Error",
-                    message + "\n\nBack up the old recording and start fresh? This restarts the level and discards unsaved attempts. Cancel leaves the file unchanged.",
-                    "Cancel", "Backup & Reset", [this, path, stillCurrent](FLAlertLayer*, bool confirmed) {
-                        if (!confirmed || !stillCurrent() || m_isSaving) return;
-                        std::filesystem::path backup;
-                        std::string error;
-                        if (!backupAPXFile(path, backup, error)) {
-                            log::error("[APX recovery] Backup failed: {}", error);
-                            FLAlertLayer::create("Backup Failed", error + "\nOriginal recording left unchanged. No reset performed.", "OK")->show();
-                            return;
-                        }
-                        log::info("[APX recovery] Original backup: {}", attemptplayback::pathcompat::toUtf8(backup));
-                        auto index = path;
-                        index += ".idx";
-                        std::error_code ec;
-                        std::filesystem::remove(index, ec);
-                        cancelPreloadAttempts(true);
-                        const int previousSerial = m_nextAttemptSerial;
-                        m_nextAttemptSerial = 1;
-                        if (!deleteCurrentLevelSaveFile()) {
-                            m_nextAttemptSerial = previousSerial;
-                            FLAlertLayer::create("Reset Failed", "Could not reset the recording. Your backup was preserved.", "OK")->show();
-                            return;
-                        }
-                        FLAlertLayer::create("Recording Reset", "The old recording was backed up. New attempts can now be saved.", "OK")->show();
-                    });
-            });
+        if (offerRecovery && m_pl && !m_is_quitting) {
+            m_pendingStorageRecovery = PendingStorageRecovery{m_pl, generation, path, message};
+            log::info("[APX recovery popup] Pending until the level is active.");
             return;
         }
         Loader::get()->queueInMainThread([message] {
             FLAlertLayer::create("Attempt Playback Storage Error", message, "OK")->show();
         });
     }
+
+namespace {
+CCScene* activeStorageRecoveryScene(PlayLayer* layer) {
+    auto* director = CCDirector::sharedDirector();
+    auto* scene = director ? director->getRunningScene() : nullptr;
+    if (!scene || typeinfo_cast<CCTransitionScene*>(scene)) return nullptr;
+    for (CCNode* node = layer; node; node = node->getParent()) {
+        if (node == scene) return scene;
+    }
+    return nullptr;
+}
+
+PauseLayer* storageRecoveryPauseMenu(PlayLayer* layer) {
+    auto* parent = layer->getParent();
+    if (!parent) return nullptr;
+    for (auto* child : parent->getChildrenExt()) {
+        if (auto* pause = typeinfo_cast<PauseLayer*>(child)) {
+            if (pause->isRunning()) return pause;
+        }
+    }
+    return nullptr;
+}
+}
+
+void Ghosts::pumpStorageRecoveryPopup() {
+    if (!m_pendingStorageRecovery) return;
+    auto& pending = *m_pendingStorageRecovery;
+    auto* layer = pending.layer;
+    if (!isStoredPlayLayer(layer) || pending.generation != m_storageRecoveryGeneration ||
+        !m_storageErrorShown || !m_persistenceReadFailed || m_is_quitting ||
+        fileForLevel_(m_levelIDOnAttach) != pending.path) {
+        m_pendingStorageRecovery.reset();
+        return;
+    }
+    if (!isAttachedPlayLayer(layer)) return;
+    if (!isModEnabledForPlayLayer(layer)) {
+        m_pendingStorageRecovery.reset();
+        return;
+    }
+    auto* scene = activeStorageRecoveryScene(layer);
+    if (!scene || (!layer->isRunning() && !layer->m_isPaused)) return;
+
+    if (!layer->m_isPaused) {
+        // If player resumed before confirmation could be shown, re-pause
+        if (pending.pauseObserved) {
+            pending.pauseRequested = false;
+            pending.pauseObserved = false;
+        }
+        if (!layer->m_started || pending.pauseRequested) return;
+        pending.pauseRequested = true;
+        // Runs outside the native scheduler update
+        layer->pauseGame(false);
+        if (layer->m_isPaused) {
+            if (m_pendingStorageRecovery && m_pendingStorageRecovery->layer == layer)
+                m_pendingStorageRecovery->pauseRequested = false;
+            log::info("[APX recovery popup] Native pause requested.");
+        } else {
+            log::warn("[APX recovery popup] Native pause refused; waiting for a manual pause.");
+        }
+        return;
+    }
+    if (!storageRecoveryPauseMenu(layer)) return;
+    if (!pending.pauseObserved) {
+        pending.pauseObserved = true;
+        // Give pause menu complete scheduler tick to register input
+        return;
+    }
+
+    const auto generation = pending.generation;
+    const auto path = pending.path;
+    const auto message = pending.message;
+    m_pendingStorageRecovery.reset();
+    auto stillCurrent = [this, path, layer, scene, generation] {
+        return generation == m_storageRecoveryGeneration && m_storageErrorShown &&
+            m_persistenceReadFailed && !m_is_quitting && isAttachedPlayLayer(layer) &&
+            isModEnabledForPlayLayer(layer) && layer->m_isPaused && activeStorageRecoveryScene(layer) == scene &&
+            storageRecoveryPauseMenu(layer) && fileForLevel_(m_levelIDOnAttach) == path;
+    };
+    if (!stillCurrent()) return;
+    auto* popup = createQuickPopup("Attempt Playback Storage Error",
+        message + "\n\nBack up the old recording and start fresh? This restarts the level and discards unsaved attempts. Cancel leaves the file unchanged.",
+        "Cancel", "Backup & Reset", [this, path, stillCurrent](FLAlertLayer*, bool confirmed) {
+            if (!confirmed || !stillCurrent() || m_isSaving) return;
+            std::filesystem::path backup;
+            std::string error;
+            if (!backupAPXFile(path, backup, error)) {
+                log::error("[APX recovery] Backup failed: {}", error);
+                FLAlertLayer::create("Backup Failed", error + "\nOriginal recording left unchanged. No reset performed.", "OK")->show();
+                return;
+            }
+            log::info("[APX recovery] Original backup: {}", attemptplayback::pathcompat::toUtf8(backup));
+            auto index = path;
+            index += ".idx";
+            std::error_code ec;
+            std::filesystem::remove(index, ec);
+            cancelPreloadAttempts(true);
+            const int previousSerial = m_nextAttemptSerial;
+            m_nextAttemptSerial = 1;
+            if (!deleteCurrentLevelSaveFile()) {
+                m_nextAttemptSerial = previousSerial;
+                FLAlertLayer::create("Reset Failed", "Could not reset the recording. Your backup was preserved.", "OK")->show();
+                return;
+            }
+            FLAlertLayer::create("Recording Reset", "The old recording was backed up. New attempts can now be saved.", "OK")->show();
+        }, false, true);
+    if (!popup) {
+        log::error("[APX recovery popup] Could not create confirmation; original recording preserved.");
+        return;
+    }
+    popup->m_scene = scene;
+    popup->m_noElasticity = true;
+    popup->m_ZOrder = std::max(105, scene->getHighestChildZ() + 1);
+    popup->show();
+    log::info("[APX recovery popup] Confirmation shown on the paused level scene.");
+}
 
 int Ghosts::saveNewAttemptsForLevel_(int levelID) {
         if (m_isSaving || !hasPendingSaves_()) return 0;
@@ -1223,6 +1309,19 @@ bool Ghosts::scanAttemptCatalogForLevel_(int levelID) {
             m_storageErrorShown = false;
             reportStorageError_("APX-MIGRATE", "Could not convert the old recording. Please send the original file.");
             return false;
+        }
+    }
+
+    // Only at initial safe load, before catalog offsets or replay pointers are published
+    if (!m_backupRecoveryChecked && !m_preloadActive && !botActive && !playback && !m_isSaving &&
+        attempts.empty() && m_current.p1.empty() && m_current.p2.empty() && !hasPendingSaves_()) {
+        m_backupRecoveryChecked = true;
+        if (recoverAPXBackups(path) != 0) {
+            if (!scanAPXFileCatalog(path, scan, false)) {
+                m_persistenceReadFailed = true;
+                reportStorageError_("APX-LOAD", "Merged recording could not be reopened. Original backups preserved.");
+                return false;
+            }
         }
     }
 
