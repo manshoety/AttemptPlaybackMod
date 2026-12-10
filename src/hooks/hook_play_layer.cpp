@@ -79,6 +79,12 @@ class $modify(PLHook, PlayLayer) {
         PlayLayer::onQuit();
     }
     static void onModify(auto& self) {
+        // Run Info refreshes its mode label after level reset finishes
+        if (Loader::get()->isModInstalled("mat.run-info")) {
+            if (!self.setHookPriorityBeforePost("PlayLayer::resetLevel", "mat.run-info")) {
+                log::warn("Failed to place resetLevel post-hook before Run Info");
+            }
+        }
         if (!self.setHookPriorityPre("PlayLayer::levelComplete", Priority::First)) {
             log::warn("Failed to set first levelComplete pre-hook priority");
         }
@@ -96,6 +102,7 @@ class $modify(PLHook, PlayLayer) {
     $override void levelComplete() {
         // log::info("[PlayLayer] levelComplete");
         if (Ghosts::I().isAttachedPlayLayer(this)) {
+            if (m_startPosObject || Ghosts::I().safeMode_enabled) m_isTestMode = true;
             if (Ghosts::I().safeMode_enabled) {
                 if (this->m_isPracticeMode) Ghosts::I().onComplete();
                 PlayLayer::showCompleteText();
@@ -110,6 +117,7 @@ class $modify(PLHook, PlayLayer) {
     $override void destroyPlayer(PlayerObject* p0, GameObject* p1) {
         auto& G = Ghosts::I();
         if (!G.isAttachedPlayLayer(this)) {
+            if (m_startPosObject || Ghosts::I().safeMode_enabled) m_isTestMode = true;
             PlayLayer::destroyPlayer(p0, p1);
             return;
         }

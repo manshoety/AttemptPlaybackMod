@@ -16,6 +16,7 @@
 #include <limits>
 #include <filesystem>
 #include "geode6_path_compat.hpp"
+#include "replay_displacement.hpp"
 #include <sstream>
 #include <iomanip>
 #include <functional>
@@ -1081,6 +1082,26 @@ public:
     void setResetting(bool on) { 
         resetting = on;
         if (on) resetRecordingSpeedTiming();
+        if (on) m_replayDisplacement.reset();
+    }
+    bool beginReplayDisplacementUpdate(GJBaseGameLayer* layer) {
+        auto* pl = getPlayLayer();
+        if (!pl || layer != static_cast<GJBaseGameLayer*>(pl)) return false;
+        if (!canForceReplayDisplacement_()) m_replayDisplacement.reset();
+        m_replayDisplacement.beginUpdate();
+        return true;
+    }
+    void endReplayDisplacementUpdate() { m_replayDisplacement.endUpdate(); }
+    void forceReplayDisplacement(float& nativeX, float& nativeY) {
+        if (!m_replayDisplacement.updateDepth) return;
+        if (!canForceReplayDisplacement_()) {
+            m_replayDisplacement.reset();
+            return;
+        }
+        auto displacement = m_replayDisplacement.consume();
+        if (!displacement) return;
+        nativeX = displacement->x;
+        nativeY = displacement->y;
     }
     bool isdisablePlayerMove() const { return disablePlayerMove && m_setRealPlayerPosition && !m_freezePlayerXAtEnd; }
     void setdisablePlayerMove(bool on) { disablePlayerMove = on; }
@@ -1220,6 +1241,7 @@ private:
 
     bool botActive = false;
     bool m_runUsedBot = false;
+    geode::Ref<StartPosObject> m_botStartPos = nullptr;
     std::optional<bool> m_savedTestMode;
     bool resetting = false;
     bool disablePlayerMove = false;
@@ -1243,6 +1265,14 @@ private:
     size_t m_lastEmitIdx2 = kNoEmitIdx;
     size_t m_lastPoseIdx1 = kNoEmitIdx;
     size_t m_lastPoseIdx2 = kNoEmitIdx;
+    ReplayDisplacement m_replayDisplacement;
+    bool canForceReplayDisplacement_() const {
+        return botActive && !resetting && !m_is_quitting && m_pl &&
+            !m_pl->m_playerDied && !m_pl->m_hasCompletedLevel &&
+            !m_pendingPracticeStartPosInit && !m_playingEndAnimation &&
+            !m_freezePlayerXAtEnd && m_allowSetPlayerPos && m_setRealPlayerPosition &&
+            m_currentOwner && !m_currentOwner->p1.empty() && shouldHandlePlayLayer(m_pl);
+    }
     static constexpr size_t kNoEmitIdx = std::numeric_limits<size_t>::max();
     
     int m_bridgeOwnerSerial = -1;

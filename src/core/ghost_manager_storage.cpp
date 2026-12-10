@@ -755,7 +755,7 @@ void Ghosts::migrateLegacyCustomLevelFiles_(
         if (levelID > 0) addLegacy(dir / (std::to_string(levelID) + "_attempts.apx"));
         if (legacyPaths.empty()) return;
         if (canonicalExists || legacyPaths.size() != 1) {
-            reportStorageError_("APX-MIGRATE", "Multiple old editor recordings found. Import them manually; originals were preserved.");
+            log::warn("[APX-MIGRATE] Multiple old editor recordings found for {}. Import them manually; originals were preserved.", canonicalSaveId);
             return;
         }
         std::filesystem::rename(legacyPaths.front(), canonicalPath, ec);

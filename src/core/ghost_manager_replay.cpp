@@ -301,6 +301,7 @@ bool Ghosts::startReplayPractice() {
         playback = true;
         m_playbackArmed = true;
         botActive = true;
+        m_botStartPos = m_pl->m_startPosObject;
         m_justStartedBot = true;
         recording = false;
         applyBotSafety_(true);
@@ -469,6 +470,7 @@ bool Ghosts::startReplayBest() {
         playback = true;
         m_playbackArmed = true;
         botActive = true;
+        m_botStartPos = m_pl->m_startPosObject;
         recording = false;
         applyBotSafety_(true);
         m_didInitialWarp = false;
@@ -600,6 +602,8 @@ bool Ghosts::replayBestSetOwner() {
     }
 
 void Ghosts::stopReplay() {
+        m_botStartPos = nullptr;
+        m_replayDisplacement.reset();
         clearDeathMarkers_();
         m_filterByStartPosition = false;
         if (!botActive) {
@@ -1574,6 +1578,9 @@ void Ghosts::applyFrameAndClickToPlayerOverRange(bool isP1) {
 
                 p->setPosition(replayPosition);
                 p->m_position = replayPosition;
+                if (isP1 && canForceReplayDisplacement_()) {
+                    m_replayDisplacement.commit(replayPosition.x, replayPosition.y, m_currentOwner->serial, poseI);
+                }
 
                 if (prev) {
                     p->m_lastPosition.x = prev->x;

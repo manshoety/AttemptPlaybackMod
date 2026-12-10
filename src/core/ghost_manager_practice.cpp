@@ -1,5 +1,50 @@
 #include "ghost_manager.hpp"
 
+namespace {
+std::optional<Speed> inferReplayStartSpeed(
+    const std::vector<Frame>& frames, size_t start, uint32_t endTQ
+) {
+    constexpr struct { Speed mode; double unitsPerSecond; } speeds[] = {
+        {Speed::Slow, 251.16}, {Speed::Normal, 311.58}, {Speed::Fast, 387.42},
+        {Speed::Faster, 468.0}, {Speed::Fastest, 576.0}
+    };
+    if (start >= frames.size() || frames[start].t.q >= endTQ) return std::nullopt;
+
+    unsigned candidates = 0x1f;
+    unsigned samples = 0;
+    double elapsed = 0.0;
+    for (size_t i = start; i + 1 < frames.size() && i - start < 24; ++i) {
+        const auto& a = frames[i];
+        const auto& b = frames[i + 1];
+        if (b.t.q > endTQ || b.t.q <= a.t.q || a.isDashing || b.isDashing ||
+            a.mode != b.mode || a.vehicleSize.q != b.vehicleSize.q) return std::nullopt;
+        const double dt = double(b.t.q - a.t.q) / kAPXTimeScaleRuntime_;
+        const double dx = (double(b.x.q) - double(a.x.q)) / kAPXPosScaleRuntime_;
+        if (dt > 0.05) return std::nullopt;
+        if (i == 0 && dx == 0.0 && a.y.q == b.y.q && dt <= 0.02) continue;
+        if (dx <= 0.0) return std::nullopt;
+
+        for (unsigned j = 0; j < 5; ++j) {
+            const double rate = speeds[j].unitsPerSecond;
+            const double expected = rate * dt;
+            const double tolerance = expected * 0.02 + 1.0 / kAPXPosScaleRuntime_
+                + rate / kAPXTimeScaleRuntime_;
+            if (std::fabs(dx - expected) > tolerance) candidates &= ~(1u << j);
+        }
+        if (!candidates) return std::nullopt;
+        ++samples;
+        elapsed += dt;
+        if (samples >= 3 && elapsed >= 0.0125) {
+            if (candidates & (candidates - 1)) continue;
+            for (unsigned j = 0; j < 5; ++j) {
+                if (candidates == (1u << j)) return speeds[j].mode;
+            }
+        }
+    }
+    return std::nullopt;
+}
+}
+
 bool Ghosts::getCurrentPracticeStartLocation(float& startX, float& startPercent) const {
         if (!m_pl) return false;
 
@@ -694,7 +739,8 @@ bool Ghosts::buildSelectedPracticeReplayRoute_() {
      }
 
 void Ghosts::clearReplayStartPosOverride_() {
-        if (m_pl && m_replayStartPosObject) {
+        if (m_pl && m_replayStartPosObject && 
+            m_pl->m_startPosObject == m_replayStartPosObject.data()) {
             m_pl->setActiveStartPosObject(m_savedStartPosObject);
         }
 
@@ -761,6 +807,14 @@ bool Ghosts::installReplayStartPosForSelectedPracticeSession_() {
 
         settings->m_level = m_pl->m_level;
         settings->m_startMode = startModeForReplayFrame_(frame.mode);
+        // Infer speed
+        if (!m_pl->m_isPlatformer && !owner->m_isPlatformer) {
+            const auto speed = inferReplayStartSpeed(owner->p1, frameIndex,
+                runtimeQuantTimeQ_(firstSegment.absEnd()));
+            if (speed) settings->m_startSpeed = *speed;
+            log::info("[APX start speed] owner={} frame={} mode={} inferred={}",
+                owner->serial, frameIndex, static_cast<int>(settings->m_startSpeed), speed.has_value());
+        }
         settings->m_startMini = static_cast<float>(frame.vehicleSize) < 0.9f;
         const uint32_t startTQ = runtimeQuantTimeQ_(firstSegment.absStart());
 
@@ -788,7 +842,8 @@ bool Ghosts::installReplayStartPosForSelectedPracticeSession_() {
         m_replayStartSettings = settings;
         m_replayStartPosObject = startPos;
         m_currentReplayStartPos = startPoint;
-        if (!m_savedTestMode.has_value()) m_savedTestMode = m_pl->m_isTestMode;
+        if (!m_savedTestMode.has_value())
+            m_savedTestMode = m_pl->m_isTestMode && !m_pl->m_startPosObject;
         m_pl->setActiveStartPosObject(startPos);
 
         log::info(
@@ -884,7 +939,7 @@ void Ghosts::applyBotSafety_(bool on) {
     if (on) {
         m_runUsedBot = true;
         if (m_pl && !m_savedTestMode.has_value()) {
-            m_savedTestMode = m_pl->m_isTestMode;
+            m_savedTestMode = m_pl->m_isTestMode && !m_pl->m_startPosObject;
         }
     }
 
@@ -892,7 +947,7 @@ void Ghosts::applyBotSafety_(bool on) {
     if (m_pl && safeMode_enabled) {
         m_pl->m_isTestMode = true;
     } else if (m_savedTestMode.has_value()) {
-        if (m_pl) m_pl->m_isTestMode = *m_savedTestMode;
+        if (m_pl) m_pl->m_isTestMode = *m_savedTestMode || m_pl->m_startPosObject != nullptr;
         m_savedTestMode.reset();
     }
 }

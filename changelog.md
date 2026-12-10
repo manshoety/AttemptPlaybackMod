@@ -1,3 +1,11 @@
+# v1.6.0-beta.12
+CHANGES:
+- position forcing system forces deltas to fix follow player object offsets
+- hide testmode text during playback
+FIXES:
+- playback speed startpos fix
+- startpos giving rewards after stopping playback
+- error popup for some editor levels
 # v1.6.0-beta.11
 CHANGES:
 - Include noclip attempts in playback default enabled

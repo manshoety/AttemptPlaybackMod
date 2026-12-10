@@ -1,4 +1,5 @@
 #include "ghost_manager.hpp"
+#include "geode6_binding_compat.hpp"
 #include <chrono>
 
 bool Ghosts::hasPendingSaves_() const {
@@ -166,6 +167,7 @@ void Ghosts::attach(PlayLayer* pl) {
         m_currentOwner = nullptr;
         m_playbackArmed = false;
         botActive = false;
+        m_botStartPos = nullptr;
         m_runUsedBot = false;
         m_didInitialWarp = false;
         botPrevHold1 = botPrevHold2 = false;
@@ -517,7 +519,27 @@ void Ghosts::onReset() {
         m_justDied = false;
         m_playingEndAnimation = false;
 
-        if (!botActive) {
+        // After reset detect changed spawn before rearming replay
+        bool cleanReset = true;
+        if (botActive && m_pl && m_pl->m_player1) {
+            const geode::Ref<StartPosObject> selectedStartPos{m_pl->m_startPosObject};
+            const bool changedStartPos = selectedStartPos.data() != m_botStartPos.data();
+            const bool changedSpawn = !m_pendingPracticeStartPosInit &&
+                !block_attempt_push_on_recording_start &&
+                ccpDistance(m_currentReplayStartPos, {(float)m_pl->m_player1->m_positionX,
+                    (float)m_pl->m_player1->m_positionY}) > kReplayStartTolerance;
+            if (changedStartPos || changedSpawn) {
+                if (playback) stopPlayback();
+                stopReplay();
+                cleanReset = m_pl->m_startPosObject == selectedStartPos.data() &&
+                    !(m_pl->m_isPracticeMode && attemptplayback::bindingcompat::lastCheckpoint(m_pl));
+                recording = true;
+                setActiveGhostsInvisible();
+                updateGhostVisibility();
+            }
+        }
+
+        if (!botActive && cleanReset) {
             if (m_runUsedBot) m_current = Attempt{};
             m_runUsedBot = false;
         }
@@ -613,10 +635,6 @@ void Ghosts::onReset() {
                 m_lastEmitIdx1 = m_lastEmitIdx2 = kNoEmitIdx;
                 m_lastPoseIdx1 = m_lastPoseIdx2 = kNoEmitIdx;
                 m_replayOwnerSerial = -1;
-            } // Check for start position switch
-            else if (ccpDistance(m_currentReplayStartPos, {(float)m_pl->m_player1->m_positionX, (float)m_pl->m_player1->m_positionY}) > kReplayStartTolerance) {
-                if (!isRecording()) toggleRecording();
-                setActiveGhostsInvisible();
             }
             else {
                 m_justStartedBot = true;
@@ -755,6 +773,7 @@ void Ghosts::onQuit() {
         const auto quitAfterSave = std::chrono::steady_clock::now();
         
         botActive = false;
+        m_botStartPos = nullptr;
         applyBotSafety_(false);
         m_savedTestMode.reset();
         m_runUsedBot = false;
