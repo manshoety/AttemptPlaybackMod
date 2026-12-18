@@ -745,10 +745,20 @@ void Ghosts::clearReplayStartPosOverride_() {
         }
 
         m_pendingPracticeStartPosInit = false;
+        m_practiceStartPosRecoveryAvailable = false;
         m_pendingPracticeStartPosFrames = 0;
         m_replayStartPosObject = nullptr;
         m_replayStartSettings = nullptr;
         m_savedStartPosObject = nullptr;
+    }
+
+bool Ghosts::canRecoverPracticeStartPos_() const {
+        return botActive && playback && m_practiceStartPosRecoveryAvailable &&
+            m_replayKind == ReplayKind::PracticeComposite && m_pl && !m_pl->m_isPracticeMode &&
+            m_replayStartPosObject &&
+            m_botStartPos.data() == m_replayStartPosObject.data() &&
+            m_pl->m_startPosObject != m_replayStartPosObject.data() &&
+            m_pl->m_startPosObject == m_savedStartPosObject.data();
     }
 
 bool Ghosts::installReplayStartPosForSelectedPracticeSession_() {

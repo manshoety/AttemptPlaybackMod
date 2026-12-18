@@ -1,3 +1,7 @@
+# v1.6.0-beta.13
+FIXES:
+- playback loading issue
+- playback choosing the wrong best attempt when there is backwards teleportation
 # v1.6.0-beta.12
 CHANGES:
 - position forcing system forces deltas to fix follow player object offsets

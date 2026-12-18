@@ -392,10 +392,12 @@ bool Ghosts::startReplayPractice() {
 
         if (explicitSelection) {
             m_pendingPracticeStartPosInit = true;
+            m_practiceStartPosRecoveryAvailable = true;
             m_pendingPracticeStartPosFrames = 0;
         }
         
         restartLevel();
+        if (!botActive) return false;
         if (explicitSelection) m_pl->startMusic();
         return true;
     }
@@ -492,7 +494,6 @@ bool Ghosts::startReplayBest() {
 
 int Ghosts::chooseReplayOwnerFromFinishedPreload_() {
         int bestSerial = -1;
-        float bestX = -FLT_MAX;
         double bestT = -1.0;
 
         for (uint32_t rawSerial : m_preloadOrder) {
@@ -522,21 +523,18 @@ int Ghosts::chooseReplayOwnerFromFinishedPreload_() {
                 continue;
             }
 
-            const float endX = static_cast<float>(a.p1.back().x);
             const double endT = static_cast<double>(a.p1.back().t);
 
             if (
-                endX > bestX ||
-                (endX == bestX && endT > bestT) ||
-                (endX == bestX && endT == bestT && serial > bestSerial)
+                endT > bestT ||
+                (endT == bestT && serial > bestSerial)
             ) {
-                bestX = endX;
                 bestT = endT;
                 bestSerial = serial;
             }
         }
 
-        //log::info("bestSerial: {}", bestSerial);
+        log::info("[Bot] bestSerial: {}, survival: {}s", bestSerial, bestT);
 
         return bestSerial;
     }
@@ -1202,6 +1200,7 @@ void Ghosts::applyFrameAndClickToPlayerOverRange(bool isP1) {
         const std::vector<Frame>& v = isP1 ? m_currentOwner->p1 : m_currentOwner->p2;
         PlayerObject* p = isP1 ? m_pl->m_player1 : m_pl->m_player2;
         if (!p || v.empty()) return;
+        if (isP1) m_practiceStartPosRecoveryAvailable = false;
 
         size_t& lastPoseIdx =
             isP1 ? m_lastPoseIdx1 : m_lastPoseIdx2;

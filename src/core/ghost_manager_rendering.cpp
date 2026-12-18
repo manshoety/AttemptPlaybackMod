@@ -17,11 +17,33 @@ void Ghosts::postUpdate() {
         }
                 
         if (m_pendingPracticeStartPosInit) {
-            if (!botActive || !m_pl->m_player1 || !m_replayStartPosObject) {
+            if (!botActive) {
                 m_pendingPracticeStartPosInit = false;
                 m_pendingPracticeStartPosFrames = 0;
             }
             else {
+                if (isPreloadingAttempts() || m_pl->m_isPaused || m_pl->m_resumeTimer > 0 || !m_pl->m_player1) {
+                    ++m_frameCounter;
+                    return;
+                }
+                if (canRecoverPracticeStartPos_()) {
+                    m_practiceStartPosRecoveryAvailable = false;
+                    m_pendingPracticeStartPosFrames = 0;
+                    log::warn("[Practice replay] original StartPos restored externally; retrying temporary StartPos");
+                    m_pl->setActiveStartPosObject(m_replayStartPosObject.data());
+                    applyBotSafety_(true);
+                    restartLevel();
+                    if (auto* pl = getPlayLayer()) {
+                        if (botActive) pl->startMusic();
+                        else {
+                            pl->pauseGame(false);
+                            FLAlertLayer::create("Practice Replay Unavailable",
+                                "Another mod changed the StartPos. Disable its StartPos switching and try again.", "OK")->show();
+                        }
+                    }
+                    ++m_frameCounter;
+                    return;
+                }
                 ++m_pendingPracticeStartPosFrames;
 
                 const cocos2d::CCPoint playerPos = m_pl->m_player1->getPosition();
@@ -42,7 +64,19 @@ void Ghosts::postUpdate() {
                     );
                 }
 
-                initBotAfterReset_(true);
+                if (!m_replayStartPosObject || m_pl->m_startPosObject != m_replayStartPosObject.data() ||
+                    !initBotAfterReset_(true)) {
+                    log::warn("[Practice replay] initialization failed after preloading");
+                    stopPlayback();
+                    stopReplay();
+                    m_playbackArmed = false;
+                    recording = true;
+                    m_pl->pauseGame(false);
+                    FLAlertLayer::create("Practice Replay Unavailable",
+                        "Playback could not start. Please select the practice route again.", "OK")->show();
+                    ++m_frameCounter;
+                    return;
+                }
                 m_pendingPracticeStartPosInit = false;
                 m_pendingPracticeStartPosFrames = 0;
                 m_playbackArmed = true;

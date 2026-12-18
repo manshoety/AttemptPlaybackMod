@@ -381,8 +381,8 @@ void Ghosts::attach(PlayLayer* pl) {
         );
     }
 
-void Ghosts::initBotAfterReset_(bool naturalPracticeStart) {
-        if (!botActive || !m_pl || !m_pl->m_player1) return;
+bool Ghosts::initBotAfterReset_(bool naturalPracticeStart) {
+        if (!botActive || !m_pl || !m_pl->m_player1) return false;
 
         m_replayIdx1 = m_replayIdx2 = 0;
         m_lastEmitIdx1 = m_lastEmitIdx2 = kNoEmitIdx;
@@ -424,7 +424,7 @@ void Ghosts::initBotAfterReset_(bool naturalPracticeStart) {
         if (!owner || owner->p1.empty()) {
             log::warn("[Bot] initBotAfterReset: no owner data (owner={}, p1.size={})", 
                 (bool)owner, owner ? owner->p1.size() : 0);
-            return;
+            return false;
         }
 
         // I'll try getting seed stuff working later
@@ -461,6 +461,7 @@ void Ghosts::initBotAfterReset_(bool naturalPracticeStart) {
         m_didInitialWarp = true;
 
         m_justStartedBot = false;
+        return true;
     }
 
 bool Ghosts::finalizeCurrentAttempt_(bool completed, bool spawnNow, bool allowSingleFrame) {
@@ -524,11 +525,25 @@ void Ghosts::onReset() {
         if (botActive && m_pl && m_pl->m_player1) {
             const geode::Ref<StartPosObject> selectedStartPos{m_pl->m_startPosObject};
             const bool changedStartPos = selectedStartPos.data() != m_botStartPos.data();
+            if (!changedStartPos && m_replayKind == ReplayKind::PracticeComposite &&
+                m_replayStartPosObject && selectedStartPos.data() == m_replayStartPosObject.data()) {
+                m_pendingPracticeStartPosInit = true;
+                m_pendingPracticeStartPosFrames = 0;
+            }
             const bool changedSpawn = !m_pendingPracticeStartPosInit &&
                 !block_attempt_push_on_recording_start &&
                 ccpDistance(m_currentReplayStartPos, {(float)m_pl->m_player1->m_positionX,
                     (float)m_pl->m_player1->m_positionY}) > kReplayStartTolerance;
+            if (changedStartPos && canRecoverPracticeStartPos_()) {
+                // Defer retry until the game has resumed
+                m_pendingPracticeStartPosInit = true;
+                m_pendingPracticeStartPosFrames = 0;
+                applyBotSafety_(true);
+                return;
+            }
             if (changedStartPos || changedSpawn) {
+                log::warn("[Bot] replay cancelled on reset: changedStartPos={} changedSpawn={}",
+                    changedStartPos, changedSpawn);
                 if (playback) stopPlayback();
                 stopReplay();
                 cleanReset = m_pl->m_startPosObject == selectedStartPos.data() &&

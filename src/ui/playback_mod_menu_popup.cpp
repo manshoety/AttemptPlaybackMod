@@ -1800,6 +1800,11 @@ void PreloadAttemptsPopup::onClose(CCObject* sender) {
     if (Ghosts::I().isPreloadingAttempts() || (!m_startedLoading && m_replayOn)) { 
         Ghosts::I().cancelPreloadAttempts(false);
         m_replayOn = false;
+    } else if (m_startedLoading && m_replayOn && !m_isReplayBest && !Ghosts::I().isBotActive()) {
+        m_replayOn = false;
+        log::warn("[Practice replay] bot inactive at preload completion");
+        FLAlertLayer::create("Practice Replay Unavailable",
+            "Playback was cancelled while loading. Please select the practice route again.", "OK")->show();
     }
 
     if (auto* scene = CCDirector::sharedDirector()->getRunningScene()) {

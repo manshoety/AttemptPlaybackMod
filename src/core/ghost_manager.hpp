@@ -981,7 +981,7 @@ public:
 
     void attach(PlayLayer* pl);
 
-    void initBotAfterReset_(bool naturalPracticeStart = false);
+    bool initBotAfterReset_(bool naturalPracticeStart = false);
 
     void onDeath();
 
@@ -1409,6 +1409,7 @@ private:
     bool m_justStartedBot = false;
     cocos2d::CCPoint m_currentReplayStartPos{0.f, 0.f};
     bool m_pendingPracticeStartPosInit = false;
+    bool m_practiceStartPosRecoveryAvailable = false;
     int m_pendingPracticeStartPosFrames = 0;
 
     bool m_chainAuthoritative = false;
@@ -1958,6 +1959,7 @@ private:
     bool buildSelectedPracticeReplayRoute_();
 
     void clearReplayStartPosOverride_();
+    bool canRecoverPracticeStartPos_() const;
 
     bool installReplayStartPosForSelectedPracticeSession_();
 
