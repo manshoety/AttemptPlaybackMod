@@ -70,7 +70,6 @@ void Ghosts::buildPreloadOrderForCount_(int targetCount, std::vector<uint32_t>& 
         switch (sortMode) {
             case PreloadSortMode::Best: {
                 std::sort(keys.begin(), keys.end(), [](auto const& lhs, auto const& rhs) {
-                    if (lhs.endX != rhs.endX) return lhs.endX > rhs.endX;
                     if (lhs.endT != rhs.endT) return lhs.endT > rhs.endT;
                     return lhs.serial > rhs.serial;
                 });
